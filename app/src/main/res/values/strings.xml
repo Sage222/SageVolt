@@ -1,0 +1,43 @@
+<resources>
+    <string name="app_name">VoltPulse</string>
+    <string name="nav_overview">Overview</string>
+    <string name="nav_battery">Battery</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_tools">Tools</string>
+
+    <string name="shizuku_status_connected">Shizuku Active</string>
+    <string name="shizuku_status_unauthorized">Permission Required</string>
+    <string name="shizuku_status_not_running">Shizuku Not Running</string>
+    <string name="shizuku_status_not_installed">Shizuku Not Installed</string>
+    <string name="shizuku_status_binding">Binding Service…</string>
+
+    <string name="action_grant_shizuku">Grant Shizuku Access</string>
+    <string name="action_open_shizuku">Open Shizuku</string>
+    <string name="action_get_shizuku">Install Shizuku</string>
+    <string name="action_refresh">Refresh Telemetry</string>
+    <string name="action_reset_stats">Reset Battery Stats</string>
+    <string name="action_export_report">Export Telemetry Report</string>
+    <string name="action_force_stop">Force Stop App</string>
+    <string name="action_open_settings">App Info</string>
+    <string name="action_navigate_back">Navigate back</string>
+    <string name="action_clear_search">Clear search</string>
+
+    <string name="section_hardware_vitals">Live Hardware Vitals</string>
+    <string name="section_power_flow">Power &amp; Thermal Telemetry</string>
+    <string name="section_sleep_ratio">Kernel Sleep &amp; Uptime</string>
+    <string name="section_memory_pressure">System Memory Pressure</string>
+    <string name="section_live_history">Live Telemetry Timeline</string>
+    <string name="section_battery_history">Battery Discharge &amp; Wake Curve</string>
+    <string name="section_power_states">Screen, Sleep &amp; Doze Breakdown</string>
+    <string name="section_ram_composition">RAM Composition</string>
+    <string name="section_active_wakelocks">Live Active Wakelocks</string>
+    <string name="section_diagnostics">Shizuku Diagnostics &amp; Controls</string>
+
+    <string name="desc_shizuku_hero">System telemetry microchip and battery pulse architecture illustration</string>
+    <string name="msg_shizuku_required_battery">Connect and authorize Shizuku to read privileged dumpsys batterystats, per-app partial wakelocks, kernel wakelocks, screen-on drain, doze timers, and wakeup alarms directly from Android system services.</string>
+    <string name="msg_shizuku_required_memory">Connect and authorize Shizuku to read privileged dumpsys meminfo and procstats for per-app PSS, Private Dirty, RSS, ZRAM swap, OOM buckets, and 24-hour memory baselines.</string>
+    <string name="msg_no_matching_apps">No apps or processes match your current filter.</string>
+    <string name="msg_no_wakelocks">No wakelocks recorded since last battery stats reset.</string>
+    <string name="msg_no_alarms">No wakeup alarms recorded since last battery stats reset.</string>
+    <string name="msg_no_history_yet">Collecting live device readings. Telemetry points are recorded automatically on each refresh interval.</string>
+</resources>

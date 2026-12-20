@@ -1,0 +1,151 @@
+package com.example
+
+import com.example.data.parser.BatteryStatsParser
+import com.example.data.parser.MemoryStatsParser
+import com.example.domain.model.OomCategory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TelemetryParserTest {
+
+    @Test
+    fun parsesAndroidDurationFormatsAccurately() {
+        assertEquals(0L, BatteryStatsParser.parseAndroidDurationMs("0"))
+        assertEquals(90_500L, BatteryStatsParser.parseAndroidDurationMs("1m 30s 500ms"))
+        assertEquals(7_530_250L, BatteryStatsParser.parseAndroidDurationMs("+2h5m30s250ms"))
+        assertEquals(90_061_000L, BatteryStatsParser.parseAndroidDurationMs("1d 1h 1m 1s"))
+    }
+
+    @Test
+    fun parsesBatteryCheckinAndHumanHistoryAndActiveWakelocks() {
+        val checkin = """
+            9,0,l,bt,1,14400000,5400000,14400000,5400000,1734700000000,10800000,1800000,5000
+            9,0,l,m,3600000,0,7200000,7200000,600000,0,0,0,0,0,1200000,900000,3600000,0,0,0,0,0,1800000,0,5400000
+            9,0,l,dc,20,22,15,5,1,1000
+            9,0,l,kwl,"PowerManagerService.WakeLocks",1200000,48
+            9,10234,l,wl,"*job*/com.app.sync",0,f,0,0,0,420000,p,12,60000,0
+            9,10234,l,cpu,180000,45000
+            9,10234,l,fg,1200000,4
+            9,10234,l,nt,1048576,524288,10485760,2097152
+            9,10234,l,pwi,uid,315.4
+            9,10234,l,wua,"*walarm*:com.app.sync.PING",19
+        """.trimIndent()
+
+        val human = """
+            Battery History (2% used):
+                        0 (1) RESET:TIME: 2026-12-20-10-00-00
+                        0 (2) 095 4150mV 295 +screen -charging
+                  +30m00s (2) 090 4090mV 312 -screen +wake_lock
+                 +1h00m00s (2) 088 4070mV 280 -wake_lock device_idle=full
+
+            Statistics since last charge:
+              Time on battery: 4h 0m 0s 0ms (100.0%)
+              Screen on: 1h 0m 0s 0ms (25.0%)
+              Discharge (screen on): 15%
+              Discharge (screen off): 5%
+        """.trimIndent()
+
+        val power = """
+            Wake Locks: size=1
+              PARTIAL_WAKE_LOCK '*job*/com.app.sync' ACQ=-15s200ms (uid=10234 pid=4210 pkg=com.app.sync)
+            Suspend Blockers: size=0
+        """.trimIndent()
+
+        val report = BatteryStatsParser.parseFullReport(
+            checkinOutput = checkin,
+            humanOutput = human,
+            powerOutput = power,
+            alarmOutput = "",
+            uidToPackageMap = mapOf(10234 to "com.app.sync"),
+            labelResolver = { pkg -> if (pkg == "com.app.sync") "Sync Engine" else pkg }
+        )
+
+        assertEquals(14_400_000L, report.summary.timeOnBatteryMs)
+        assertEquals(3_600_000L, report.summary.screenOnTimeMs)
+        assertEquals(9_000_000L, report.summary.deepSleepTimeMs)
+        assertEquals(1, report.apps.size)
+        val app = report.apps.first()
+        assertEquals("Sync Engine", app.appLabel)
+        assertEquals(315.4, app.estimatedPowerMah, 0.01)
+        assertEquals(420_000L, app.partialWakelockMs)
+        assertEquals(12, app.partialWakelockCount)
+        assertEquals(19, app.wakeupAlarms)
+        assertEquals(1, report.kernelWakelocks.size)
+        assertEquals(3, report.history.size)
+        assertEquals(1, report.activeWakelocks.size)
+        assertEquals(15_200L, report.activeWakelocks.first().durationMs)
+    }
+
+    @Test
+    fun parsesProcMeminfoDumpsysMeminfoAndDeepAppDump() {
+        val procMem = """
+            MemTotal:       12288000 kB
+            MemFree:         1024000 kB
+            MemAvailable:    4096000 kB
+            Buffers:          128000 kB
+            Cached:          2048000 kB
+            SwapTotal:       4096000 kB
+            SwapFree:        3072000 kB
+            Slab:             512000 kB
+        """.trimIndent()
+
+        val meminfo = """
+            Total RSS by process:
+              420,000K: com.example.browser (pid 2201 / activities)
+            Total PSS by process:
+              260,000K: com.example.browser (pid 2201 / activities) (20,000K in swap)
+              110,000K: system (pid 1012)
+            Total PSS by OOM adjustment:
+              110,000K: System
+                  110,000K: system (pid 1012)
+              260,000K: Foreground
+                  260,000K: com.example.browser (pid 2201 / activities) (20,000K in swap)
+            Total RAM: 12,288,000K (status normal)
+             Free RAM: 4,096,000K (1,500,000K cached pss + 2,000,000K cached kernel + 596,000K free)
+             Used RAM: 7,500,000K (5,500,000K used pss + 2,000,000K kernel)
+             Lost RAM: 692,000K
+                 ZRAM: 256,000K physical used for 1,024,000K in swap (4,096,000K total swap)
+        """.trimIndent()
+
+        val report = MemoryStatsParser.parseFullMemoryReport(
+            dumpsysMeminfo = meminfo,
+            procMemInfoRaw = procMem,
+            procStatsOutput = "",
+            packageToUidMap = mapOf("com.example.browser" to 10199),
+            labelResolver = { if (it == "com.example.browser") "Browser" else it }
+        )
+
+        assertEquals(12_288_000L, report.systemSummary.totalRamKb)
+        assertEquals(256_000L, report.systemSummary.zramPhysicalKb)
+        assertEquals(2, report.apps.size)
+        val browser = report.apps.first()
+        assertEquals("Browser", browser.appLabel)
+        assertEquals(260_000L, browser.totalPssKb)
+        assertEquals(420_000L, browser.rssKb)
+        assertEquals(20_000L, browser.swapPssKb)
+        assertEquals(OomCategory.FOREGROUND, browser.primaryOomCategory)
+
+        val deepDump = """
+            ** MEMINFO in pid 2201 [com.example.browser] **
+              Native Heap    95000    92000        0     4000   101000
+              Dalvik Heap    45000    41000        0     1000    52000
+              EGL mtrack     64000    64000        0        0    64000
+              TOTAL         260000   220000    12000    20000   420000
+             Objects
+                           Views:      142         ViewRootImpl:        2
+                     AppContexts:        5           Activities:        1
+                          Assets:       12        Local Binders:       44
+                   Proxy Binders:       39
+             SQL
+                     MEMORY_USED:      820
+        """.trimIndent()
+
+        val detail = MemoryStatsParser.parseAppDeepMeminfo("com.example.browser", "Browser", deepDump)
+        assertEquals(listOf(2201), detail.pids)
+        assertEquals(260_000L, detail.totalPssKb)
+        assertEquals(142, detail.views)
+        assertEquals(820L, detail.sqlMemoryUsedKb)
+        assertTrue(detail.categories.any { it.name == "Native Heap" && it.pssTotalKb == 95_000L })
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "VoltPulse",
+  "description": "Production-grade Shizuku-powered Android battery, wakelock, deep sleep, and RAM profiler with live telemetry graphs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

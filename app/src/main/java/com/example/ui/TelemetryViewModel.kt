@@ -306,7 +306,7 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
         val bat = st.batteryReport
         val mem = st.memoryReport
         val sb = StringBuilder()
-        sb.appendLine("=== VoltPulse Telemetry Diagnostics Report ===")
+        sb.appendLine("=== SageVolt Telemetry Diagnostics Report ===")
         sb.appendLine("Device: ${v.deviceModel} | ${v.androidVersion}")
         sb.appendLine("Kernel: ${v.kernelVersion}")
         sb.appendLine("Shizuku: ${st.shizukuState}")

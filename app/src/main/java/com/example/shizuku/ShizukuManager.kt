@@ -4,7 +4,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import com.example.BuildConfig
 import com.example.domain.model.ShizukuState
@@ -12,13 +14,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuProvider
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import kotlin.coroutines.resume
 
 data class CommandExecutionResult(
     val output: String,
@@ -33,6 +34,8 @@ class ShizukuManager(private val context: Context) {
         private const val REQUEST_CODE_SHIZUKU = 4109
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private val _state = MutableStateFlow<ShizukuState>(ShizukuState.NotRunning)
     val state: StateFlow<ShizukuState> = _state.asStateFlow()
 
@@ -41,6 +44,9 @@ class ShizukuManager(private val context: Context) {
 
     @Volatile
     private var isBound = false
+
+    @Volatile
+    private var isBinding = false
 
     private val userServiceArgs: Shizuku.UserServiceArgs by lazy {
         Shizuku.UserServiceArgs(
@@ -54,6 +60,7 @@ class ShizukuManager(private val context: Context) {
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            isBinding = false
             if (binder != null && binder.pingBinder()) {
                 val proxy = IPrivilegedTelemetryService.Stub.asInterface(binder)
                 service = proxy
@@ -78,6 +85,7 @@ class ShizukuManager(private val context: Context) {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            isBinding = false
             service = null
             isBound = false
             refreshState()
@@ -89,6 +97,7 @@ class ShizukuManager(private val context: Context) {
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        isBinding = false
         service = null
         isBound = false
         refreshState()
@@ -129,21 +138,31 @@ class ShizukuManager(private val context: Context) {
     }
 
     fun refreshState() {
-        if (!isShizukuInstalled()) {
-            _state.value = ShizukuState.NotInstalled
-            return
+        // Check live Shizuku/Sui binder FIRST (works for Shizuku, Sui, and forks regardless of package visibility)
+        var binderAlive = isBinderAlive()
+        if (!binderAlive) {
+            // Proactively query our ShizukuProvider in case binder arrived before listener registration
+            runCatching { ShizukuProvider.requestBinderForNonProviderProcess(context) }
+            binderAlive = isBinderAlive()
         }
-        val binderAlive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+
         if (!binderAlive) {
             service = null
             isBound = false
-            _state.value = ShizukuState.NotRunning
+            isBinding = false
+            _state.value = if (isShizukuInstalled()) {
+                ShizukuState.NotRunning
+            } else {
+                ShizukuState.NotInstalled
+            }
             return
         }
+
         if (runCatching { Shizuku.isPreV11() }.getOrDefault(false)) {
             _state.value = ShizukuState.Error("Shizuku v11 or higher is required for UserService telemetry.")
             return
         }
+
         val granted = runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
@@ -169,8 +188,14 @@ class ShizukuManager(private val context: Context) {
         }
     }
 
+    private fun isBinderAlive(): Boolean {
+        return runCatching {
+            Shizuku.pingBinder() || (Shizuku.getBinder()?.pingBinder() == true)
+        }.getOrDefault(false)
+    }
+
     fun requestPermission() {
-        if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false)) {
+        if (!isBinderAlive()) {
             refreshState()
             return
         }
@@ -186,16 +211,21 @@ class ShizukuManager(private val context: Context) {
     }
 
     private fun bindUserService() {
-        if (isBound && service?.asBinder()?.pingBinder() == true) return
+        if ((isBound && service?.asBinder()?.pingBinder() == true) || isBinding) return
+        isBinding = true
         _state.value = ShizukuState.Binding
-        try {
-            Shizuku.bindUserService(userServiceArgs, serviceConnection)
-        } catch (e: Throwable) {
-            _state.value = ShizukuState.Error("Unable to bind Shizuku UserService: ${e.message}")
+        mainHandler.post {
+            try {
+                Shizuku.bindUserService(userServiceArgs, serviceConnection)
+            } catch (e: Throwable) {
+                isBinding = false
+                _state.value = ShizukuState.Error("Unable to bind Shizuku UserService: ${e.message}")
+            }
         }
     }
 
     private fun unbindUserService() {
+        isBinding = false
         if (isBound) {
             runCatching {
                 Shizuku.unbindUserService(userServiceArgs, serviceConnection, true)
@@ -248,17 +278,4 @@ class ShizukuManager(private val context: Context) {
                 error = "Command timed out after ${timeoutMs}ms"
             )
         }
-
-    suspend fun awaitConnectedOrNull(timeoutMs: Long = 3_000L): Boolean {
-        if (_state.value is ShizukuState.Connected) return true
-        return withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { cont ->
-                if (_state.value is ShizukuState.Connected) {
-                    cont.resume(true)
-                } else {
-                    cont.resume(false)
-                }
-            }
-        } ?: false
-    }
 }

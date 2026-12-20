@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">VoltPulse</string>
+    <string name="app_name">SageVolt</string>
     <string name="nav_overview">Overview</string>
     <string name="nav_battery">Battery</string>
     <string name="nav_memory">Memory</string>

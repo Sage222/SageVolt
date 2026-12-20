@@ -53,6 +53,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -131,6 +133,10 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     val accents = LocalTelemetryAccents.current
 
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.recheckShizuku()
+    }
+
     LaunchedEffect(uiState.statusSnackbar) {
         uiState.statusSnackbar?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -196,7 +202,7 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
         val text = viewModel.buildExportDiagnosticsText()
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "VoltPulse Telemetry Report")
+            putExtra(Intent.EXTRA_SUBJECT, "SageVolt Telemetry Report")
             putExtra(Intent.EXTRA_TEXT, text)
         }
         context.startActivity(Intent.createChooser(intent, "Export Telemetry Report"))

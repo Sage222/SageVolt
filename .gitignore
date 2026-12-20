@@ -17,5 +17,5 @@ local.properties
 .env
 debug.keystore
 .android-preview/
-!VoltPulse.apk
+!SageVolt.apk
 !releases/*.apk

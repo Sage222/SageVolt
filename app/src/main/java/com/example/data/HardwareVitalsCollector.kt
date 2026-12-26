@@ -20,9 +20,11 @@ class HardwareVitalsCollector(private val context: Context) {
     private val labelCache = ConcurrentHashMap<String, String>()
 
     fun collectHardwareVitals(): HardwareVitals {
-        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val batteryIntent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
 
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
@@ -72,8 +74,8 @@ class HardwareVitalsCollector(private val context: Context) {
             null
         }
 
-        val rawCurrentNow = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-        val rawCurrentAvg = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)
+        val rawCurrentNow = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
+        val rawCurrentAvg = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE) ?: 0
         val currentNowMa = normalizeCurrentMa(rawCurrentNow, isCharging)
         val currentAvgMa = normalizeCurrentMa(rawCurrentAvg, isCharging)
 
@@ -81,7 +83,7 @@ class HardwareVitalsCollector(private val context: Context) {
             (voltageMv / 1000f) * (currentNowMa / 1000f)
         } else 0f
 
-        val chargeCounterUah = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        val chargeCounterUah = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: 0
         val chargeCounterMah = if (chargeCounterUah > 0 && chargeCounterUah != Int.MIN_VALUE) {
             chargeCounterUah / 1000f
         } else 0f
@@ -91,7 +93,7 @@ class HardwareVitalsCollector(private val context: Context) {
         val deepSleepMs = (elapsedMs - uptimeMs).coerceAtLeast(0L)
 
         val memInfo = ActivityManager.MemoryInfo()
-        activityManager.getMemoryInfo(memInfo)
+        activityManager?.getMemoryInfo(memInfo)
 
         val procMemInfo = readLocalProcMemInfo()
 

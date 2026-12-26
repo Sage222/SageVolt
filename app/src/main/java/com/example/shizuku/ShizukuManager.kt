@@ -120,16 +120,16 @@ class ShizukuManager(private val context: Context) {
         }
 
     fun startListening() {
-        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
-        Shizuku.addBinderDeadListener(binderDeadListener)
-        Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        runCatching { Shizuku.addBinderReceivedListenerSticky(binderReceivedListener) }
+        runCatching { Shizuku.addBinderDeadListener(binderDeadListener) }
+        runCatching { Shizuku.addRequestPermissionResultListener(permissionResultListener) }
         refreshState()
     }
 
     fun stopListening() {
-        Shizuku.removeBinderReceivedListener(binderReceivedListener)
-        Shizuku.removeBinderDeadListener(binderDeadListener)
-        Shizuku.removeRequestPermissionResultListener(permissionResultListener)
+        runCatching { Shizuku.removeBinderReceivedListener(binderReceivedListener) }
+        runCatching { Shizuku.removeBinderDeadListener(binderDeadListener) }
+        runCatching { Shizuku.removeRequestPermissionResultListener(permissionResultListener) }
         unbindUserService()
     }
 

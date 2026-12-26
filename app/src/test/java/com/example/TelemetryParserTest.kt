@@ -291,4 +291,18 @@ class TelemetryParserTest {
         assertEquals("ANR", crashes.first().category)
         assertEquals("App Crash", crashes[1].category)
     }
+
+    @Test
+    fun directRootManagerInitializesSafelyWithoutCrash() {
+        val manager = com.example.shizuku.DirectRootManager()
+        val initialStatus = manager.status.value
+        assertTrue(
+            initialStatus is com.example.shizuku.RootStatus.AvailableNotGranted ||
+                initialStatus is com.example.shizuku.RootStatus.Unavailable
+        )
+        manager.refreshPassive()
+        val detected = manager.detectPassiveAvailability()
+        assertEquals(initialStatus, detected)
+        assertEquals(false, manager.isGranted)
+    }
 }

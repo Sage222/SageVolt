@@ -43,7 +43,9 @@ class DirectRootManager {
         "/data/adb/magisk/su"
     )
 
-    private val _status = MutableStateFlow<RootStatus>(detectPassiveAvailability())
+    private val _status = MutableStateFlow<RootStatus>(
+        if (hasSuBinary()) RootStatus.AvailableNotGranted else RootStatus.Unavailable
+    )
     val status: StateFlow<RootStatus> = _status.asStateFlow()
 
     val isGranted: Boolean get() = _status.value is RootStatus.Granted

@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -18,10 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Dashboard
@@ -68,6 +72,7 @@ import com.example.shizuku.ShizukuManager
 import com.example.ui.TelemetryViewModel
 import com.example.ui.screens.AppBatteryDetailScreen
 import com.example.ui.screens.AppMemoryDetailScreen
+import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.BatteryScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.OverviewScreen
@@ -84,6 +89,9 @@ data object BatteryRoute
 
 @Serializable
 data object MemoryRoute
+
+@Serializable
+data object AppsRoute
 
 @Serializable
 data object ToolsRoute
@@ -115,7 +123,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    VoltPulseApp(viewModel = viewModel)
+                    SageDevToolsApp(viewModel = viewModel)
                 }
             }
         }
@@ -124,7 +132,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VoltPulseApp(viewModel: TelemetryViewModel) {
+fun SageDevToolsApp(viewModel: TelemetryViewModel) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -168,6 +176,13 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
                 testTag = "nav_memory"
             ),
             TopLevelDestination(
+                route = AppsRoute,
+                labelRes = R.string.nav_apps,
+                selectedIcon = Icons.Rounded.Apps,
+                unselectedIcon = Icons.Outlined.Apps,
+                testTag = "nav_apps"
+            ),
+            TopLevelDestination(
                 route = ToolsRoute,
                 labelRes = R.string.nav_tools,
                 selectedIcon = Icons.Rounded.Build,
@@ -183,6 +198,7 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
         currentDest.hasRoute<OverviewRoute>() ||
         currentDest.hasRoute<BatteryRoute>() ||
         currentDest.hasRoute<MemoryRoute>() ||
+        currentDest.hasRoute<AppsRoute>() ||
         currentDest.hasRoute<ToolsRoute>()
 
     fun navigateTopLevel(route: Any) {
@@ -198,11 +214,22 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
     val openShizuku: () -> Unit = { openShizukuApp(context) }
     val installShizuku: () -> Unit = { openShizukuStoreOrWebsite(context) }
     val openAppSettings: (String) -> Unit = { pkg -> openPackageSettings(context, pkg) }
+    val launchPackage: (String) -> Unit = { pkg ->
+        val launched = launchInstalledPackage(context, pkg)
+        if (!launched) {
+            viewModel.showMessage("No launchable activity for $pkg")
+        }
+    }
+    val copyPackageName: (String) -> Unit = { pkg ->
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Package Name", pkg))
+        viewModel.showMessage("Copied $pkg")
+    }
     val shareDiagnostics: () -> Unit = {
         val text = viewModel.buildExportDiagnosticsText()
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "SageVolt Telemetry Report")
+            putExtra(Intent.EXTRA_SUBJECT, "SageDevTools Telemetry Report")
             putExtra(Intent.EXTRA_TEXT, text)
         }
         context.startActivity(Intent.createChooser(intent, "Export Telemetry Report"))
@@ -257,13 +284,7 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         destinations.forEach { dest ->
-                            val selected = when (dest.route) {
-                                OverviewRoute -> currentDest?.hasRoute<OverviewRoute>() == true
-                                BatteryRoute -> currentDest?.hasRoute<BatteryRoute>() == true
-                                MemoryRoute -> currentDest?.hasRoute<MemoryRoute>() == true
-                                ToolsRoute -> currentDest?.hasRoute<ToolsRoute>() == true
-                                else -> false
-                            }
+                            val selected = isRouteSelected(dest.route, currentDest)
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateTopLevel(dest.route) },
@@ -273,7 +294,7 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
                                         contentDescription = stringResource(dest.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
                                 modifier = Modifier.testTag(dest.testTag)
                             )
                         }
@@ -292,13 +313,7 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         destinations.forEach { dest ->
-                            val selected = when (dest.route) {
-                                OverviewRoute -> currentDest?.hasRoute<OverviewRoute>() == true
-                                BatteryRoute -> currentDest?.hasRoute<BatteryRoute>() == true
-                                MemoryRoute -> currentDest?.hasRoute<MemoryRoute>() == true
-                                ToolsRoute -> currentDest?.hasRoute<ToolsRoute>() == true
-                                else -> false
-                            }
+                            val selected = isRouteSelected(dest.route, currentDest)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTopLevel(dest.route) },
@@ -308,7 +323,7 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
                                         contentDescription = stringResource(dest.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
                                 modifier = Modifier.testTag(dest.testTag)
                             )
                         }
@@ -372,6 +387,28 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
                             )
                         }
 
+                        composable<AppsRoute> {
+                            AppsScreen(
+                                uiState = uiState,
+                                onRefresh = viewModel::refreshInstalledAppsReport,
+                                onGrantShizuku = viewModel::requestShizukuPermission,
+                                onOpenShizuku = openShizuku,
+                                onInstallShizuku = installShizuku,
+                                onRetryShizuku = viewModel::recheckShizuku,
+                                onKillApp = viewModel::forceStopPackage,
+                                onClearCache = viewModel::clearPackageCache,
+                                onClearData = viewModel::clearPackageData,
+                                onToggleEnabled = viewModel::setPackageEnabled,
+                                onTrimAllCaches = viewModel::trimAllAppCaches,
+                                onInspectRam = { pkg ->
+                                    navController.navigate(AppMemoryDetailRoute(pkg))
+                                },
+                                onLaunchApp = launchPackage,
+                                onOpenAppSettings = openAppSettings,
+                                onCopyPackageName = copyPackageName
+                            )
+                        }
+
                         composable<ToolsRoute> {
                             ToolsScreen(
                                 uiState = uiState,
@@ -419,6 +456,17 @@ fun VoltPulseApp(viewModel: TelemetryViewModel) {
     }
 }
 
+private fun isRouteSelected(route: Any, currentDest: androidx.navigation.NavDestination?): Boolean {
+    return when (route) {
+        OverviewRoute -> currentDest?.hasRoute<OverviewRoute>() == true
+        BatteryRoute -> currentDest?.hasRoute<BatteryRoute>() == true
+        MemoryRoute -> currentDest?.hasRoute<MemoryRoute>() == true
+        AppsRoute -> currentDest?.hasRoute<AppsRoute>() == true
+        ToolsRoute -> currentDest?.hasRoute<ToolsRoute>() == true
+        else -> false
+    }
+}
+
 private fun openShizukuApp(context: Context) {
     val launchIntent = context.packageManager.getLaunchIntentForPackage(ShizukuManager.SHIZUKU_PACKAGE)
     if (launchIntent != null) {
@@ -443,4 +491,13 @@ private fun openPackageSettings(context: Context, packageName: String) {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }
+}
+
+private fun launchInstalledPackage(context: Context, packageName: String): Boolean {
+    val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching {
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
 }

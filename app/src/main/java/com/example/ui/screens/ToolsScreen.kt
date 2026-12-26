@@ -322,7 +322,7 @@ fun ToolsScreen(
                     "1. Install Shizuku from Google Play or GitHub.",
                     "2. Enable Developer Options → Wireless Debugging on your phone.",
                     "3. Open Shizuku, pair with Wireless Debugging, and tap Start.",
-                    "4. Return to SageVolt and tap Grant Shizuku Access to begin live privileged telemetry."
+                    "4. Return to SageDevTools and tap Grant Shizuku Access to begin live privileged telemetry."
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     steps.forEach { step ->

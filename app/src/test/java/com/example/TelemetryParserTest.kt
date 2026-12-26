@@ -148,4 +148,52 @@ class TelemetryParserTest {
         assertEquals(820L, detail.sqlMemoryUsedKb)
         assertTrue(detail.categories.any { it.name == "Native Heap" && it.pssTotalKb == 95_000L })
     }
+
+    @Test
+    fun parsesInstalledAppsAndStorageSizes() {
+        val pmRaw = """
+            package:/data/app/~~abc/org.videolan.vlc-123/base.apk=org.videolan.vlc uid:10245
+            package:/system/priv-app/Settings/Settings.apk=com.android.settings uid:1000
+        """.trimIndent()
+        val sysRaw = "package:com.android.settings\n"
+        val diskStats = """
+            Package Names: ["org.videolan.vlc","com.android.settings"]
+            App Sizes: [85000000,42000000]
+            App Data Sizes: [12000000,5000000]
+            Cache Sizes: [3400000,1000000]
+        """.trimIndent()
+        val liveStream = "org.videolan.vlc|90000000|15000000|6500000\n"
+
+        val records = com.example.data.parser.AppStorageParser.parsePmListPackages(pmRaw)
+        val sysSet = com.example.data.parser.AppStorageParser.parsePackageNameSet(sysRaw)
+        val diskMap = com.example.data.parser.AppStorageParser.parseDiskStatsSizes(diskStats)
+        val liveMap = com.example.data.parser.AppStorageParser.parseLiveStorageStatsStream(liveStream)
+
+        val report = com.example.data.parser.AppStorageParser.buildInstalledAppsReport(
+            records = records,
+            systemPackages = sysSet,
+            disabledPackages = emptySet(),
+            liveSizes = liveMap,
+            diskStatsSizes = diskMap,
+            runningPssKbByPackage = mapOf("org.videolan.vlc" to 48_000L),
+            labelResolver = { if (it == "org.videolan.vlc") "VLC" else "Settings" },
+            versionResolver = { "3.6.0" },
+            apkFileSizeFallback = { 0L }
+        )
+
+        assertEquals(2, report.apps.size)
+        val vlc = report.apps.first()
+        assertEquals("org.videolan.vlc", vlc.packageName)
+        assertEquals("VLC", vlc.appLabel)
+        assertEquals(90_000_000L, vlc.appSizeBytes)
+        assertEquals(15_000_000L, vlc.dataSizeBytes)
+        assertEquals(6_500_000L, vlc.cacheSizeBytes)
+        assertEquals(111_500_000L, vlc.totalSizeBytes)
+        assertTrue(vlc.isRunning)
+
+        val settings = report.apps[1]
+        assertEquals("com.android.settings", settings.packageName)
+        assertTrue(settings.isSystemApp)
+        assertEquals(42_000_000L, settings.appSizeBytes)
+    }
 }

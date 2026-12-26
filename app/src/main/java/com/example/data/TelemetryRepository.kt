@@ -2,10 +2,13 @@ package com.example.data
 
 import com.example.data.local.TelemetrySnapshotDao
 import com.example.data.local.TelemetrySnapshotEntity
+import com.example.data.parser.AppStorageParser
 import com.example.data.parser.BatteryStatsParser
 import com.example.data.parser.MemoryStatsParser
+import com.example.data.parser.PackageSizeTriple
 import com.example.domain.model.AppDeepMemoryDetail
 import com.example.domain.model.FullBatteryReport
+import com.example.domain.model.FullInstalledAppsReport
 import com.example.domain.model.FullMemoryReport
 import com.example.domain.model.HardwareVitals
 import com.example.domain.model.ProcStatsMemoryWindow
@@ -155,6 +158,67 @@ class TelemetryRepository(
         }
     }
 
+    suspend fun fetchFullInstalledAppsReport(
+        runningPssKbByPackage: Map<String, Long>
+    ): Result<FullInstalledAppsReport> = withContext(Dispatchers.IO) {
+        if (!shizukuManager.state.value.isReady) {
+            return@withContext Result.failure(IllegalStateException("Shizuku is not connected."))
+        }
+        try {
+            coroutineScope {
+                val allPkgsDeferred = async { shizukuManager.runCommand("pm", "list", "packages", "-f", "-U", "--user", "0", timeoutMs = 12_000L) }
+                val sysPkgsDeferred = async { shizukuManager.runCommand("pm", "list", "packages", "-s", "--user", "0", timeoutMs = 10_000L) }
+                val disabledPkgsDeferred = async { shizukuManager.runCommand("pm", "list", "packages", "-d", "--user", "0", timeoutMs = 10_000L) }
+                val diskStatsDeferred = async { shizukuManager.runCommand("dumpsys", "diskstats", timeoutMs = 12_000L) }
+
+                val allPkgsRes = allPkgsDeferred.await()
+                if (!allPkgsRes.success || allPkgsRes.output.isBlank()) {
+                    return@coroutineScope Result.failure(
+                        IllegalStateException(allPkgsRes.error ?: "Failed to enumerate installed packages via pm.")
+                    )
+                }
+
+                val records = AppStorageParser.parsePmListPackages(allPkgsRes.output)
+                val sysSet = AppStorageParser.parsePackageNameSet(sysPkgsDeferred.await().output)
+                val disabledSet = AppStorageParser.parsePackageNameSet(disabledPkgsDeferred.await().output)
+                val diskStatsSizes = AppStorageParser.parseDiskStatsSizes(diskStatsDeferred.await().output)
+
+                // Query live exact StorageStats via IStorageStatsManager inside Shizuku UserService
+                val liveStatsRes = shizukuManager.queryAllPackageStorageStats(
+                    packages = records.map { it.packageName },
+                    timeoutMs = 25_000L
+                )
+                val liveSizes = if (liveStatsRes.success) {
+                    AppStorageParser.parseLiveStorageStatsStream(liveStatsRes.output)
+                } else {
+                    emptyMap()
+                }
+
+                val report = AppStorageParser.buildInstalledAppsReport(
+                    records = records,
+                    systemPackages = sysSet,
+                    disabledPackages = disabledSet,
+                    liveSizes = liveSizes,
+                    diskStatsSizes = diskStatsSizes,
+                    runningPssKbByPackage = runningPssKbByPackage,
+                    labelResolver = hardwareCollector::resolveAppLabel,
+                    versionResolver = hardwareCollector::resolveAppVersion,
+                    apkFileSizeFallback = hardwareCollector::getApkFileSizeBytes
+                )
+                Result.success(report)
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun querySinglePackageSize(packageName: String): PackageSizeTriple? = withContext(Dispatchers.IO) {
+        if (!shizukuManager.state.value.isReady) return@withContext null
+        val res = shizukuManager.queryAllPackageStorageStats(listOf(packageName), timeoutMs = 8_000L)
+        if (!res.success) return@withContext null
+        AppStorageParser.parseLiveStorageStatsStream(res.output)[packageName]
+    }
+
     suspend fun fetchAppDeepMemoryDetail(packageName: String): Result<AppDeepMemoryDetail> =
         withContext(Dispatchers.IO) {
             if (!shizukuManager.state.value.isReady) {
@@ -189,5 +253,49 @@ class TelemetryRepository(
         }
         val res = shizukuManager.runCommand("am", "force-stop", packageName, timeoutMs = 10_000L)
         if (res.success) Result.success(Unit) else Result.failure(IllegalStateException(res.error ?: "Force stop failed"))
+    }
+
+    suspend fun clearAppCache(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!shizukuManager.state.value.isReady) {
+            return@withContext Result.failure(IllegalStateException("Shizuku is not connected."))
+        }
+        val res = shizukuManager.clearPackageCache(packageName)
+        if (res.success) Result.success(Unit) else Result.failure(IllegalStateException(res.error ?: "Cache clear failed"))
+    }
+
+    suspend fun clearAppData(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!shizukuManager.state.value.isReady) {
+            return@withContext Result.failure(IllegalStateException("Shizuku is not connected."))
+        }
+        val res = shizukuManager.runCommand("pm", "clear", packageName, timeoutMs = 15_000L)
+        if (res.success && !res.output.contains("Failed", ignoreCase = true)) {
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(res.output.ifBlank { res.error ?: "Clear data failed" }))
+        }
+    }
+
+    suspend fun setAppEnabled(packageName: String, enabled: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!shizukuManager.state.value.isReady) {
+            return@withContext Result.failure(IllegalStateException("Shizuku is not connected."))
+        }
+        val res = if (enabled) {
+            shizukuManager.runCommand("pm", "enable", packageName, timeoutMs = 10_000L)
+        } else {
+            shizukuManager.runCommand("pm", "disable-user", "--user", "0", packageName, timeoutMs = 10_000L)
+        }
+        if (res.success && !res.output.contains("SecurityException", ignoreCase = true)) {
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(res.output.ifBlank { res.error ?: "State change failed" }))
+        }
+    }
+
+    suspend fun trimAllAppCaches(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!shizukuManager.state.value.isReady) {
+            return@withContext Result.failure(IllegalStateException("Shizuku is not connected."))
+        }
+        val res = shizukuManager.runCommand("pm", "trim-caches", "999G", timeoutMs = 20_000L)
+        if (res.success) Result.success(Unit) else Result.failure(IllegalStateException(res.error ?: "Trim caches failed"))
     }
 }

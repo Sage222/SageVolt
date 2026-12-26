@@ -1,8 +1,9 @@
 <resources>
-    <string name="app_name">SageVolt</string>
+    <string name="app_name">SageDevTools</string>
     <string name="nav_overview">Overview</string>
     <string name="nav_battery">Battery</string>
     <string name="nav_memory">Memory</string>
+    <string name="nav_apps">Apps</string>
     <string name="nav_tools">Tools</string>
 
     <string name="shizuku_status_connected">Shizuku Active</string>

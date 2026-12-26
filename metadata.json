@@ -1,6 +1,6 @@
 {
-  "name": "SageVolt",
-  "description": "Production-grade Shizuku-powered Android battery, wakelock, deep sleep, and RAM profiler with live telemetry graphs.",
+  "name": "SageDevTools",
+  "description": "Production-grade Shizuku-powered Android battery, wakelock, deep sleep, RAM profiler, and app storage manager.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

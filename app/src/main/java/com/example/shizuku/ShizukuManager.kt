@@ -278,4 +278,51 @@ class ShizukuManager(private val context: Context) {
                 error = "Command timed out after ${timeoutMs}ms"
             )
         }
+
+    suspend fun queryAllPackageStorageStats(
+        packages: List<String>,
+        timeoutMs: Long = 25_000L
+    ): CommandExecutionResult = withContext(Dispatchers.IO) {
+        val proxy = service
+        if (proxy == null || !proxy.asBinder().pingBinder()) {
+            return@withContext CommandExecutionResult("", false, "Shizuku telemetry service is not bound.")
+        }
+        val result = withTimeoutOrNull(timeoutMs) {
+            try {
+                val pfd = proxy.queryAllPackageStorageStats(packages.toTypedArray())
+                    ?: return@withTimeoutOrNull CommandExecutionResult("", false, "StorageStats stream unavailable.")
+                val sb = StringBuilder(64 * 1024)
+                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                    BufferedReader(InputStreamReader(input), 32 * 1024).use { reader ->
+                        val buffer = CharArray(16 * 1024)
+                        var read: Int
+                        while (reader.read(buffer).also { read = it } != -1) {
+                            sb.append(buffer, 0, read)
+                        }
+                    }
+                }
+                CommandExecutionResult(output = sb.toString(), success = true)
+            } catch (e: Throwable) {
+                CommandExecutionResult("", false, e.message ?: "StorageStats IPC error")
+            }
+        }
+        result ?: CommandExecutionResult("", false, "StorageStats query timed out")
+    }
+
+    suspend fun clearPackageCache(packageName: String): CommandExecutionResult = withContext(Dispatchers.IO) {
+        val proxy = service
+        if (proxy == null || !proxy.asBinder().pingBinder()) {
+            return@withContext CommandExecutionResult("", false, "Shizuku telemetry service is not bound.")
+        }
+        try {
+            val response = proxy.clearPackageCache(packageName) ?: ""
+            if (response.startsWith("OK")) {
+                CommandExecutionResult(output = response, success = true)
+            } else {
+                CommandExecutionResult(output = response, success = false, error = response.removePrefix("ERROR:").trim())
+            }
+        } catch (e: Throwable) {
+            CommandExecutionResult("", false, e.message ?: "Cache clear IPC failed")
+        }
+    }
 }

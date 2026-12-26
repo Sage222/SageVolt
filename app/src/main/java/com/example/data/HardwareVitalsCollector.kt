@@ -171,6 +171,24 @@ class HardwareVitalsCollector(private val context: Context) {
         return resolved
     }
 
+    fun resolveAppVersion(packageName: String): String {
+        if (packageName.isBlank()) return ""
+        return try {
+            val info = context.packageManager.getPackageInfo(packageName, 0)
+            info.versionName.orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun getApkFileSizeBytes(apkPath: String): Long {
+        if (apkPath.isBlank()) return 0L
+        return runCatching {
+            val f = File(apkPath)
+            if (f.exists() && f.isFile) f.length().coerceAtLeast(0L) else 0L
+        }.getOrDefault(0L)
+    }
+
     private fun beautifyPackageName(pkg: String): String {
         if (pkg.startsWith("uid.")) return "System (${pkg.uppercase()})"
         val last = pkg.substringAfterLast('.').substringBefore(':')

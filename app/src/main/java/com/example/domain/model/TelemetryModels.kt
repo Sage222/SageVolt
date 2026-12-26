@@ -297,3 +297,30 @@ data class FullMemoryReport(
     val apps: List<AppMemorySummary> = emptyList(),
     val processes: List<ProcessMemoryInfo> = emptyList()
 )
+
+data class InstalledAppStorageInfo(
+    val packageName: String,
+    val appLabel: String,
+    val uid: Int,
+    val apkPath: String = "",
+    val versionName: String = "",
+    val isSystemApp: Boolean = false,
+    val isDisabled: Boolean = false,
+    val isRunning: Boolean = false,
+    val appSizeBytes: Long = 0L,
+    val dataSizeBytes: Long = 0L,
+    val cacheSizeBytes: Long = 0L,
+    val ramPssKb: Long = 0L
+) {
+    val totalSizeBytes: Long get() = appSizeBytes + dataSizeBytes + cacheSizeBytes
+}
+
+data class FullInstalledAppsReport(
+    val collectedAtMs: Long = System.currentTimeMillis(),
+    val apps: List<InstalledAppStorageInfo> = emptyList(),
+    val totalAppBytes: Long = 0L,
+    val totalDataBytes: Long = 0L,
+    val totalCacheBytes: Long = 0L
+) {
+    val grandTotalBytes: Long get() = totalAppBytes + totalDataBytes + totalCacheBytes
+}

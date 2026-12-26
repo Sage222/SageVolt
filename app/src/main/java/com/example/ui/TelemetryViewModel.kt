@@ -12,6 +12,7 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.VoltPulseDatabase
 import com.example.domain.model.AppDeepMemoryDetail
 import com.example.domain.model.FullBatteryReport
+import com.example.domain.model.FullInstalledAppsReport
 import com.example.domain.model.FullMemoryReport
 import com.example.domain.model.HardwareVitals
 import com.example.domain.model.ShizukuState
@@ -50,15 +51,35 @@ enum class MemoryAppSort(val label: String) {
     SWAP("ZRAM Swap")
 }
 
+enum class AppStorageSort(val label: String) {
+    TOTAL_SIZE("Total Size"),
+    APP_SIZE("App Size"),
+    DATA_SIZE("Data Size"),
+    CACHE_SIZE("Cache Size"),
+    NAME("Name")
+}
+
+enum class AppCategoryFilter(val label: String) {
+    ALL("All"),
+    USER("User"),
+    SYSTEM("System"),
+    RUNNING("Running"),
+    DISABLED("Disabled")
+}
+
 data class TelemetryUiState(
     val shizukuState: ShizukuState = ShizukuState.NotRunning,
     val hardwareVitals: HardwareVitals = HardwareVitals(),
     val batteryReport: FullBatteryReport? = null,
     val memoryReport: FullMemoryReport? = null,
+    val installedAppsReport: FullInstalledAppsReport? = null,
     val isRefreshingBattery: Boolean = false,
     val isRefreshingMemory: Boolean = false,
+    val isRefreshingApps: Boolean = false,
+    val busyActionPackage: String? = null,
     val batteryError: String? = null,
     val memoryError: String? = null,
+    val appsError: String? = null,
     val selectedAppDeepMemory: AppDeepMemoryDetail? = null,
     val isLoadingDeepMemory: Boolean = false,
     val deepMemoryError: String? = null,
@@ -116,7 +137,6 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
     private fun startHardwarePolling(intervalSeconds: Int) {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
-            // Always capture one immediate real reading
             captureHardwareTick()
             if (intervalSeconds <= 0) return@launch
             while (isActive) {
@@ -146,6 +166,7 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshPrivilegedTelemetry() {
         refreshBatteryReport()
         refreshMemoryReport()
+        refreshInstalledAppsReport()
     }
 
     fun refreshBatteryReport() {
@@ -182,9 +203,19 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
             val result = repository.fetchFullMemoryReport()
             result.fold(
                 onSuccess = { report ->
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val pssMap = report.apps.associate { it.packageName to it.totalPssKb }
+                        val updatedAppsReport = state.installedAppsReport?.let { appsRep ->
+                            appsRep.copy(
+                                apps = appsRep.apps.map { app ->
+                                    val pss = pssMap[app.packageName] ?: 0L
+                                    app.copy(isRunning = pss > 0L, ramPssKb = pss)
+                                }
+                            )
+                        }
+                        state.copy(
                             memoryReport = report,
+                            installedAppsReport = updatedAppsReport ?: state.installedAppsReport,
                             isRefreshingMemory = false,
                             memoryError = null
                         )
@@ -198,6 +229,62 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     }
                 }
+            )
+        }
+    }
+
+    fun refreshInstalledAppsReport() {
+        if (!shizukuManager.state.value.isReady) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingApps = true, appsError = null) }
+            val runningMap = _uiState.value.memoryReport?.apps
+                ?.associate { it.packageName to it.totalPssKb }
+                ?: emptyMap()
+            val result = repository.fetchFullInstalledAppsReport(runningMap)
+            result.fold(
+                onSuccess = { report ->
+                    _uiState.update {
+                        it.copy(
+                            installedAppsReport = report,
+                            isRefreshingApps = false,
+                            appsError = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isRefreshingApps = false,
+                            appsError = err.message ?: "Failed to read installed apps & storage sizes"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private suspend fun updateSinglePackageStorageInState(packageName: String, forceStopped: Boolean = false, disabledState: Boolean? = null) {
+        val freshSizes = repository.querySinglePackageSize(packageName)
+        _uiState.update { state ->
+            val report = state.installedAppsReport ?: return@update state
+            val updatedList = report.apps.map { app ->
+                if (app.packageName != packageName) app
+                else app.copy(
+                    appSizeBytes = freshSizes?.appBytes ?: app.appSizeBytes,
+                    dataSizeBytes = freshSizes?.dataBytes ?: app.dataSizeBytes,
+                    cacheSizeBytes = freshSizes?.cacheBytes ?: app.cacheSizeBytes,
+                    isRunning = if (forceStopped) false else app.isRunning,
+                    ramPssKb = if (forceStopped) 0L else app.ramPssKb,
+                    isDisabled = disabledState ?: app.isDisabled
+                )
+            }
+            state.copy(
+                installedAppsReport = report.copy(
+                    apps = updatedList,
+                    totalAppBytes = updatedList.sumOf { it.appSizeBytes },
+                    totalDataBytes = updatedList.sumOf { it.dataSizeBytes },
+                    totalCacheBytes = updatedList.sumOf { it.cacheSizeBytes }
+                )
             )
         }
     }
@@ -259,18 +346,94 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun forceStopPackage(packageName: String) {
         viewModelScope.launch {
+            _uiState.update { it.copy(busyActionPackage = packageName) }
             val res = repository.forceStopApp(packageName)
             res.fold(
                 onSuccess = {
-                    _uiState.update { it.copy(statusSnackbar = "Force-stopped $packageName") }
-                    delay(400L)
+                    _uiState.update { it.copy(statusSnackbar = "Killed $packageName", busyActionPackage = null) }
+                    delay(350L)
+                    updateSinglePackageStorageInState(packageName, forceStopped = true)
                     refreshMemoryReport()
                 },
                 onFailure = { err ->
-                    _uiState.update { it.copy(statusSnackbar = "Force-stop failed: ${err.message}") }
+                    _uiState.update { it.copy(statusSnackbar = "Kill failed: ${err.message}", busyActionPackage = null) }
                 }
             )
         }
+    }
+
+    fun clearPackageCache(packageName: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyActionPackage = packageName) }
+            val res = repository.clearAppCache(packageName)
+            res.fold(
+                onSuccess = {
+                    delay(450L)
+                    updateSinglePackageStorageInState(packageName)
+                    _uiState.update { it.copy(statusSnackbar = "Cleared cache for $packageName", busyActionPackage = null) }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(statusSnackbar = "Clear cache failed: ${err.message}", busyActionPackage = null) }
+                }
+            )
+        }
+    }
+
+    fun clearPackageData(packageName: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyActionPackage = packageName) }
+            val res = repository.clearAppData(packageName)
+            res.fold(
+                onSuccess = {
+                    delay(500L)
+                    updateSinglePackageStorageInState(packageName, forceStopped = true)
+                    _uiState.update { it.copy(statusSnackbar = "Cleared all data for $packageName", busyActionPackage = null) }
+                    refreshMemoryReport()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(statusSnackbar = "Clear data failed: ${err.message}", busyActionPackage = null) }
+                }
+            )
+        }
+    }
+
+    fun setPackageEnabled(packageName: String, enabled: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyActionPackage = packageName) }
+            val res = repository.setAppEnabled(packageName, enabled)
+            res.fold(
+                onSuccess = {
+                    delay(350L)
+                    updateSinglePackageStorageInState(packageName, forceStopped = !enabled, disabledState = !enabled)
+                    val verb = if (enabled) "Enabled" else "Disabled"
+                    _uiState.update { it.copy(statusSnackbar = "$verb $packageName", busyActionPackage = null) }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(statusSnackbar = "Action failed: ${err.message}", busyActionPackage = null) }
+                }
+            )
+        }
+    }
+
+    fun trimAllAppCaches() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingApps = true) }
+            val res = repository.trimAllAppCaches()
+            res.fold(
+                onSuccess = {
+                    delay(700L)
+                    _uiState.update { it.copy(statusSnackbar = "Trimmed reclaimable caches across all apps.") }
+                    refreshInstalledAppsReport()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isRefreshingApps = false, statusSnackbar = "Trim caches failed: ${err.message}") }
+                }
+            )
+        }
+    }
+
+    fun showMessage(msg: String) {
+        _uiState.update { it.copy(statusSnackbar = msg) }
     }
 
     fun clearLocalHistory() {
@@ -305,8 +468,9 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
         val v = st.hardwareVitals
         val bat = st.batteryReport
         val mem = st.memoryReport
+        val apps = st.installedAppsReport
         val sb = StringBuilder()
-        sb.appendLine("=== SageVolt Telemetry Diagnostics Report ===")
+        sb.appendLine("=== SageDevTools Telemetry Diagnostics Report ===")
         sb.appendLine("Device: ${v.deviceModel} | ${v.androidVersion}")
         sb.appendLine("Kernel: ${v.kernelVersion}")
         sb.appendLine("Shizuku: ${st.shizukuState}")
@@ -343,6 +507,15 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
             sb.appendLine("Top Memory Apps (PSS):")
             mem.apps.take(15).forEach { app ->
                 sb.appendLine(" - ${app.appLabel} (${app.packageName}): PSS=${TelemetryFormatters.formatMemoryKb(app.totalPssKb)} | RSS=${TelemetryFormatters.formatMemoryKb(app.rssKb)} | Swap=${TelemetryFormatters.formatMemoryKb(app.swapPssKb)} | ${app.primaryOomCategory.label}")
+            }
+        }
+
+        if (apps != null) {
+            sb.appendLine()
+            sb.appendLine("[Installed Apps Storage (${apps.apps.size} packages)]")
+            sb.appendLine("Total: ${TelemetryFormatters.formatMemoryBytes(apps.grandTotalBytes)} (App: ${TelemetryFormatters.formatMemoryBytes(apps.totalAppBytes)}, Data: ${TelemetryFormatters.formatMemoryBytes(apps.totalDataBytes)}, Cache: ${TelemetryFormatters.formatMemoryBytes(apps.totalCacheBytes)})")
+            apps.apps.take(20).forEach { app ->
+                sb.appendLine(" - ${app.packageName} (${app.appLabel}): Total=${TelemetryFormatters.formatMemoryBytes(app.totalSizeBytes)} | App=${TelemetryFormatters.formatMemoryBytes(app.appSizeBytes)} | Data=${TelemetryFormatters.formatMemoryBytes(app.dataSizeBytes)} | Cache=${TelemetryFormatters.formatMemoryBytes(app.cacheSizeBytes)}")
             }
         }
         return sb.toString()

@@ -224,7 +224,7 @@ fun ShizukuStatusBanner(
 
     val subtitle = when (state) {
         is ShizukuState.Connected -> "${state.modeLabel} · API v${state.shizukuVersion}"
-        is ShizukuState.PermissionRequired -> "Authorize SageVolt to inspect dumpsys batterystats & meminfo"
+        is ShizukuState.PermissionRequired -> "Authorize SageDevTools to inspect dumpsys batterystats, meminfo & app storage"
         is ShizukuState.Binding -> "Establishing privileged Binder telemetry pipe…"
         is ShizukuState.NotRunning -> "Start Shizuku via Wireless Debugging or ADB to unlock deep per-app telemetry"
         is ShizukuState.NotInstalled -> "Install Shizuku to unlock full per-app wakelocks, SoT, and RAM profiling"

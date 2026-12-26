@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SageVolt"
+rootProject.name = "SageDevTools"
 
 include(":app")

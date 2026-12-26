@@ -54,9 +54,9 @@ import com.example.ui.TelemetryUiState
 import com.example.ui.components.BarSegment
 import com.example.ui.components.MetricPillTile
 import com.example.ui.components.MonogramBadge
+import com.example.ui.components.PrivilegeLockedHeroCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SegmentedDistributionBar
-import com.example.ui.components.ShizukuLockedHeroCard
 import com.example.ui.components.TelemetryCard
 import com.example.ui.components.TelemetrySearchBar
 import com.example.ui.theme.LocalTelemetryAccents
@@ -68,10 +68,11 @@ fun MemoryScreen(
     uiState: TelemetryUiState,
     preferences: UserPreferences,
     onRefresh: () -> Unit,
+    onGrantRoot: () -> Unit,
     onGrantShizuku: () -> Unit,
     onOpenShizuku: () -> Unit,
     onInstallShizuku: () -> Unit,
-    onRetryShizuku: () -> Unit,
+    onRetryPrivilege: () -> Unit,
     onAppClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -119,7 +120,7 @@ fun MemoryScreen(
                     trailing = {
                         if (uiState.isRefreshingMemory) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else if (uiState.shizukuState.isReady) {
+                        } else if (uiState.privilegeState.isReady) {
                             IconButton(
                                 onClick = onRefresh,
                                 modifier = Modifier.testTag("refresh_memory_button")
@@ -208,11 +209,11 @@ fun MemoryScreen(
             }
         }
 
-        // 2. Shizuku locked state when not yet connected
-        if (!uiState.shizukuState.isReady && report == null) {
+        // 2. Privileged locked state when not yet connected
+        if (!uiState.privilegeState.isReady && report == null) {
             item(key = "memory_locked_hero") {
-                ShizukuLockedHeroCard(
-                    title = "Shizuku Per-App RAM Profiler",
+                PrivilegeLockedHeroCard(
+                    title = "Per-App RAM Profiler",
                     description = stringResource(R.string.msg_shizuku_required_memory),
                     unlockedCapabilities = listOf(
                         "Exact Total PSS, Private Dirty, RSS & ZRAM Swap per running app and process",
@@ -220,11 +221,12 @@ fun MemoryScreen(
                         "Tap any app for Native Heap, Dalvik/ART Heap, Graphics/EGL, Code, Views & Binders",
                         "24-hour Min / Avg / Max RAM baselines parsed from dumpsys procstats"
                     ),
-                    shizukuState = uiState.shizukuState,
-                    onGrantClick = onGrantShizuku,
+                    privilegeState = uiState.privilegeState,
+                    onGrantRootClick = onGrantRoot,
+                    onGrantShizukuClick = onGrantShizuku,
                     onOpenShizukuClick = onOpenShizuku,
                     onInstallShizukuClick = onInstallShizuku,
-                    onRetryClick = onRetryShizuku
+                    onRetryClick = onRetryPrivilege
                 )
             }
             return@LazyColumn
@@ -242,7 +244,7 @@ fun MemoryScreen(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("Streaming dumpsys meminfo & procstats via Shizuku…", style = MaterialTheme.typography.bodyMedium)
+                        Text("Streaming dumpsys meminfo & procstats…", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }

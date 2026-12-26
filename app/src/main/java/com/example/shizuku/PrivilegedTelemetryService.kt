@@ -254,7 +254,11 @@ class PrivilegedTelemetryService : IPrivilegedTelemetryService.Stub() {
         return when (bin) {
             "dumpsys" -> {
                 val service = command.getOrNull(1) ?: return false
-                service in setOf("batterystats", "meminfo", "power", "battery", "alarm", "procstats", "deviceidle", "diskstats")
+                service in setOf(
+                    "batterystats", "meminfo", "power", "battery", "alarm",
+                    "procstats", "deviceidle", "diskstats",
+                    "thermalservice", "cpuinfo", "dropbox"
+                )
             }
             "pm" -> when (command.getOrNull(1)) {
                 "list" -> command.getOrNull(2) == "packages"
@@ -273,10 +277,61 @@ class PrivilegedTelemetryService : IPrivilegedTelemetryService.Stub() {
                 "trim-caches" -> command.size == 3
                 else -> false
             }
-            "am" -> command.getOrNull(1) == "force-stop" &&
-                command.size == 3 &&
-                safePkgRegex.matches(command[2])
-            "cat" -> command.getOrNull(1) in setOf("/proc/meminfo", "/proc/uptime", "/proc/stat", "/proc/loadavg")
+            "am" -> when (command.getOrNull(1)) {
+                "force-stop" -> command.size == 3 && safePkgRegex.matches(command[2])
+                "get-standby-bucket" -> command.size == 3 && safePkgRegex.matches(command[2])
+                "set-standby-bucket" -> command.size == 4 &&
+                    safePkgRegex.matches(command[2]) &&
+                    command[3] in setOf("active", "working_set", "frequent", "rare", "restricted")
+                else -> false
+            }
+            "appops" -> when (command.getOrNull(1)) {
+                "get" -> command.size in 3..4 && safePkgRegex.matches(command[2])
+                "set" -> command.size == 5 &&
+                    safePkgRegex.matches(command[2]) &&
+                    command[3] in setOf("RUN_ANY_IN_BACKGROUND", "RUN_IN_BACKGROUND", "WAKE_LOCK") &&
+                    command[4] in setOf("allow", "ignore", "deny", "default")
+                else -> false
+            }
+            "settings" -> {
+                val op = command.getOrNull(1)
+                val ns = command.getOrNull(2)
+                val key = command.getOrNull(3)
+                val allowedKeys = setOf(
+                    "window_animation_scale",
+                    "transition_animation_scale",
+                    "animator_duration_scale"
+                )
+                ns == "global" && key in allowedKeys && when (op) {
+                    "get" -> command.size == 4
+                    "put" -> command.size == 5 && command[4].toFloatOrNull() != null
+                    else -> false
+                }
+            }
+            "logcat" -> {
+                val allowedFlags = setOf("-v", "threadtime", "-T", "-d", "-t", "-c", "--pid")
+                command.drop(1).all { arg ->
+                    arg in allowedFlags ||
+                        arg.startsWith("--pid=") ||
+                        arg.all { it.isDigit() }
+                }
+            }
+            "dmesg" -> command.size <= 3
+            "pidof" -> command.size == 2 && safePkgRegex.matches(command[1])
+            "cat" -> {
+                val path = command.getOrNull(1) ?: return false
+                if (path.contains("..")) return false
+                path in setOf("/proc/meminfo", "/proc/uptime", "/proc/stat", "/proc/loadavg") ||
+                    path.startsWith("/sys/devices/system/cpu/") ||
+                    path.startsWith("/sys/class/thermal/")
+            }
+            "sh" -> {
+                // Strictly allow root drop_caches command only when Shizuku runs as UID 0
+                Process.myUid() == 0 &&
+                    command.size == 3 &&
+                    command[1] == "-c" &&
+                    command[2] == "sync && echo 3 > /proc/sys/vm/drop_caches && echo OK"
+            }
             "getprop" -> command.size <= 2
             else -> false
         }

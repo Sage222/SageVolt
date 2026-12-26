@@ -196,4 +196,99 @@ class TelemetryParserTest {
         assertTrue(settings.isSystemApp)
         assertEquals(42_000_000L, settings.appSizeBytes)
     }
+
+    @Test
+    fun parsesCpuProcStatThermalAndCpuInfo() {
+        val stat1 = """
+            cpu  1000 100 400 8000 500 0 0 0 0 0
+            cpu0 500 50 200 4000 250 0 0 0 0 0
+            cpu1 500 50 200 4000 250 0 0 0 0 0
+        """.trimIndent()
+        val stat2 = """
+            cpu  1400 100 600 8400 500 0 0 0 0 0
+            cpu0 800 50 300 4100 250 0 0 0 0 0
+            cpu1 600 50 300 4300 250 0 0 0 0 0
+        """.trimIndent()
+        val s1 = com.example.data.parser.CpuThermalParser.parseProcStat(stat1)
+        val s2 = com.example.data.parser.CpuThermalParser.parseProcStat(stat2)
+        val (overall, perCore) = com.example.data.parser.CpuThermalParser.computeLoadPercent(s1, s2)
+        assertEquals(60.0f, overall, 0.5f)
+        assertEquals(80.0f, perCore[0] ?: 0f, 0.5f)
+        assertEquals(40.0f, perCore[1] ?: 0f, 0.5f)
+
+        val thermalRaw = """
+            Thermal Status: 2
+            Current temperatures from HAL:
+              Temperature{mValue=44.5, mType=0, mName=cpu-big-0, mStatus=2}
+              Temperature{mValue=36.2, mType=2, mName=battery, mStatus=0}
+        """.trimIndent()
+        val (status, zones) = com.example.data.parser.CpuThermalParser.parseThermalService(thermalRaw)
+        assertEquals(2, status)
+        assertEquals(2, zones.size)
+        assertEquals("cpu-big-0", zones.first().name)
+        assertEquals("CPU", zones.first().typeLabel)
+
+        val cpuInfoRaw = """
+            Load: 4.12 / 3.80 / 3.25
+              24.5% 1890/com.android.systemui: 16.0% user + 8.5% kernel
+              12.2% 2450/org.videolan.vlc: 10.1% user + 2.1% kernel
+        """.trimIndent()
+        val procs = com.example.data.parser.CpuThermalParser.parseCpuInfoProcesses(cpuInfoRaw)
+        assertEquals(2, procs.size)
+        assertEquals("com.android.systemui", procs.first().processName)
+        assertEquals(24.5f, procs.first().totalCpuPct, 0.1f)
+    }
+
+    @Test
+    fun parsesAppPowerPolicyStandbyAppOpsAndDozeWhitelist() {
+        assertEquals(
+            com.example.domain.model.StandbyBucket.RARE,
+            com.example.data.parser.AppPowerPolicyParser.parseStandbyBucket("40\n")
+        )
+        assertEquals(
+            com.example.domain.model.StandbyBucket.RESTRICTED,
+            com.example.data.parser.AppPowerPolicyParser.parseStandbyBucket("45")
+        )
+        assertEquals(
+            false,
+            com.example.data.parser.AppPowerPolicyParser.parseAppOpAllowed(
+                "RUN_ANY_IN_BACKGROUND: ignore; time=+2d",
+                "RUN_ANY_IN_BACKGROUND"
+            )
+        )
+        assertEquals(
+            true,
+            com.example.data.parser.AppPowerPolicyParser.parseAppOpAllowed(
+                "No operations.",
+                "WAKE_LOCK"
+            )
+        )
+        val whitelistRaw = """
+            system,com.android.vending,10122
+            user,org.videolan.vlc,10245
+        """.trimIndent()
+        assertTrue(com.example.data.parser.AppPowerPolicyParser.parseDozeWhitelisted(whitelistRaw, "org.videolan.vlc"))
+        assertEquals(false, com.example.data.parser.AppPowerPolicyParser.parseDozeWhitelisted(whitelistRaw, "com.example.other"))
+    }
+
+    @Test
+    fun parsesLogcatThreadtimeAndDropboxCrashes() {
+        val line = "12-26 00:08:27.123  1234  5678 E AndroidRuntime: FATAL EXCEPTION: main"
+        val entry = com.example.data.parser.LogcatCrashParser.parseLogcatLine(line)
+        assertTrue(entry != null)
+        assertEquals(com.example.domain.model.LogLevel.ERROR, entry!!.level)
+        assertEquals(1234, entry.pid)
+        assertEquals("AndroidRuntime", entry.tag)
+        assertEquals("FATAL EXCEPTION: main", entry.message)
+
+        val dropboxRaw = """
+            2026-12-26 00:02:10 data_app_crash (text, 2418 bytes)
+            2026-12-26 00:05:44 data_app_anr (text, 8192 bytes)
+            2026-12-26 00:06:00 event_log (text, 100 bytes)
+        """.trimIndent()
+        val crashes = com.example.data.parser.LogcatCrashParser.parseDropboxCrashes(dropboxRaw)
+        assertEquals(2, crashes.size)
+        assertEquals("ANR", crashes.first().category)
+        assertEquals("App Crash", crashes[1].category)
+    }
 }

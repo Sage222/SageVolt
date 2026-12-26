@@ -18,8 +18,12 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,16 +36,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
 import com.example.R
+import com.example.data.local.PrivilegeBackendMode
 import com.example.data.local.TelemetrySnapshotEntity
 import com.example.data.local.UserPreferences
 import com.example.ui.TelemetryUiState
 import com.example.ui.components.BarSegment
 import com.example.ui.components.LiveSeriesSparklineChart
 import com.example.ui.components.MetricPillTile
+import com.example.ui.components.PrivilegeStatusBanner
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SegmentedDistributionBar
-import com.example.ui.components.ShizukuStatusBanner
 import com.example.ui.components.TelemetryCard
 import com.example.ui.components.TelemetryRadialGauge
 import com.example.ui.theme.LocalTelemetryAccents
@@ -54,12 +60,16 @@ fun OverviewScreen(
     uiState: TelemetryUiState,
     snapshots: List<TelemetrySnapshotEntity>,
     preferences: UserPreferences,
+    onSelectPrivilegeMode: (PrivilegeBackendMode) -> Unit,
+    onGrantRoot: () -> Unit,
     onGrantShizuku: () -> Unit,
     onOpenShizuku: () -> Unit,
     onInstallShizuku: () -> Unit,
-    onRetryShizuku: () -> Unit,
+    onRetryPrivilege: () -> Unit,
     onNavigateToBattery: () -> Unit,
     onNavigateToMemory: () -> Unit,
+    onNavigateToCpuThermal: () -> Unit,
+    onNavigateToLogcat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accents = LocalTelemetryAccents.current
@@ -74,15 +84,47 @@ fun OverviewScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Shizuku Engine Status Banner
-        item(key = "shizuku_banner") {
-            ShizukuStatusBanner(
-                state = uiState.shizukuState,
-                onGrantClick = onGrantShizuku,
+        // 1. Unified Privilege Engine Status Banner (Direct Root + Shizuku)
+        item(key = "privilege_banner") {
+            PrivilegeStatusBanner(
+                state = uiState.privilegeState,
+                selectedMode = preferences.privilegeMode,
+                onSelectMode = onSelectPrivilegeMode,
+                onGrantRootClick = onGrantRoot,
+                onGrantShizukuClick = onGrantShizuku,
                 onOpenShizukuClick = onOpenShizuku,
                 onInstallShizukuClick = onInstallShizuku,
-                onRetryClick = onRetryShizuku
+                onRetryClick = onRetryPrivilege
             )
+        }
+
+        // 1b. Live Hardware & Developer Labs Quick Access Strip
+        item(key = "labs_strip") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onNavigateToCpuThermal,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("overview_cpu_thermal_button")
+                ) {
+                    Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp), tint = accents.cyan)
+                    Spacer(Modifier.width(6.dp))
+                    Text("CPU & Thermal", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onNavigateToLogcat,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("overview_logcat_button")
+                ) {
+                    Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp), tint = accents.emerald)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Logcat & Crash", maxLines = 1)
+                }
+            }
         }
 
         // 2. Dual Precision Gauges (Battery + RAM)
@@ -243,7 +285,7 @@ fun OverviewScreen(
             item(key = "shizuku_highlights") {
                 TelemetryCard(accentBorder = accents.emerald.copy(alpha = 0.45f)) {
                     SectionHeader(
-                        title = "Shizuku Deep Highlights",
+                        title = "Privileged Deep Highlights",
                         icon = Icons.Rounded.Memory,
                         accentColor = accents.emerald
                     )

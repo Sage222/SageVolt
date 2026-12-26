@@ -185,9 +185,12 @@ fun MetricPillTile(
 }
 
 @Composable
-fun ShizukuStatusBanner(
-    state: ShizukuState,
-    onGrantClick: () -> Unit,
+fun PrivilegeStatusBanner(
+    state: com.example.domain.model.PrivilegeState,
+    selectedMode: com.example.data.local.PrivilegeBackendMode,
+    onSelectMode: (com.example.data.local.PrivilegeBackendMode) -> Unit,
+    onGrantRootClick: () -> Unit,
+    onGrantShizukuClick: () -> Unit,
     onOpenShizukuClick: () -> Unit,
     onInstallShizukuClick: () -> Unit,
     onRetryClick: () -> Unit,
@@ -196,43 +199,67 @@ fun ShizukuStatusBanner(
     val accents = LocalTelemetryAccents.current
     val accent by animateColorAsState(
         targetValue = when (state) {
-            is ShizukuState.Connected -> accents.emerald
-            is ShizukuState.PermissionRequired -> accents.amber
-            is ShizukuState.Binding -> accents.cyan
-            is ShizukuState.NotRunning, ShizukuState.NotInstalled -> accents.coral
-            is ShizukuState.Error -> accents.coral
+            is com.example.domain.model.PrivilegeState.Connected -> {
+                if (state.engine == com.example.domain.model.ActivePrivilegeEngine.DIRECT_ROOT) accents.violet else accents.emerald
+            }
+            is com.example.domain.model.PrivilegeState.Connecting -> accents.cyan
+            is com.example.domain.model.PrivilegeState.Disconnected -> {
+                if (state.shizukuState is ShizukuState.PermissionRequired) accents.amber else accents.coral
+            }
         },
-        label = "shizukuAccent"
+        label = "privilegeAccent"
     )
 
     val icon = when (state) {
-        is ShizukuState.Connected -> Icons.Rounded.CheckCircle
-        is ShizukuState.PermissionRequired -> Icons.Rounded.LockOpen
-        is ShizukuState.Binding -> Icons.Rounded.Sync
-        is ShizukuState.NotRunning, ShizukuState.NotInstalled -> Icons.Rounded.Security
-        is ShizukuState.Error -> Icons.Rounded.ErrorOutline
+        is com.example.domain.model.PrivilegeState.Connected -> Icons.Rounded.CheckCircle
+        is com.example.domain.model.PrivilegeState.Connecting -> Icons.Rounded.Sync
+        is com.example.domain.model.PrivilegeState.Disconnected -> {
+            if (state.shizukuState is ShizukuState.PermissionRequired) Icons.Rounded.LockOpen
+            else Icons.Rounded.Security
+        }
     }
 
     val title = when (state) {
-        is ShizukuState.Connected -> stringResource(R.string.shizuku_status_connected)
-        is ShizukuState.PermissionRequired -> stringResource(R.string.shizuku_status_unauthorized)
-        is ShizukuState.Binding -> stringResource(R.string.shizuku_status_binding)
-        is ShizukuState.NotRunning -> stringResource(R.string.shizuku_status_not_running)
-        is ShizukuState.NotInstalled -> stringResource(R.string.shizuku_status_not_installed)
-        is ShizukuState.Error -> "Shizuku Error"
+        is com.example.domain.model.PrivilegeState.Connected -> {
+            if (state.engine == com.example.domain.model.ActivePrivilegeEngine.DIRECT_ROOT) {
+                "Direct Root Connected"
+            } else {
+                stringResource(R.string.shizuku_status_connected)
+            }
+        }
+        is com.example.domain.model.PrivilegeState.Connecting -> "Connecting Privilege Engine"
+        is com.example.domain.model.PrivilegeState.Disconnected -> when {
+            state.mode == com.example.data.local.PrivilegeBackendMode.ROOT && state.rootDenied -> "Root (su) Permission Denied"
+            state.mode == com.example.data.local.PrivilegeBackendMode.ROOT && !state.rootAvailable -> "Root (su) Not Detected"
+            state.mode == com.example.data.local.PrivilegeBackendMode.ROOT -> "Root (su) Ready to Authorize"
+            state.shizukuState is ShizukuState.PermissionRequired -> stringResource(R.string.shizuku_status_unauthorized)
+            state.shizukuState is ShizukuState.NotRunning -> "Privilege Engine Offline"
+            state.shizukuState is ShizukuState.NotInstalled -> "Connect Root or Shizuku"
+            state.shizukuState is ShizukuState.Error -> "Shizuku Error"
+            else -> "Connect Root or Shizuku"
+        }
     }
 
     val subtitle = when (state) {
-        is ShizukuState.Connected -> "${state.modeLabel} · API v${state.shizukuVersion}"
-        is ShizukuState.PermissionRequired -> "Authorize SageDevTools to inspect dumpsys batterystats, meminfo & app storage"
-        is ShizukuState.Binding -> "Establishing privileged Binder telemetry pipe…"
-        is ShizukuState.NotRunning -> "Start Shizuku via Wireless Debugging or ADB to unlock deep per-app telemetry"
-        is ShizukuState.NotInstalled -> "Install Shizuku to unlock full per-app wakelocks, SoT, and RAM profiling"
-        is ShizukuState.Error -> state.message
+        is com.example.domain.model.PrivilegeState.Connected -> "${state.engineLabel} · ${state.detailLabel}"
+        is com.example.domain.model.PrivilegeState.Connecting -> state.message
+        is com.example.domain.model.PrivilegeState.Disconnected -> when {
+            state.mode == com.example.data.local.PrivilegeBackendMode.ROOT && !state.rootAvailable ->
+                "No `su` binary detected (Magisk / KernelSU / APatch). Switch to Auto or Shizuku."
+            state.mode == com.example.data.local.PrivilegeBackendMode.ROOT ->
+                "Tap Grant Root to elevate via `su` for full UID 0 telemetry, dmesg, and kernel tools."
+            state.shizukuState is ShizukuState.PermissionRequired ->
+                "Authorize Shizuku or grant Direct Root for full battery, RAM, app, CPU & logcat access."
+            state.shizukuState is ShizukuState.Error -> state.shizukuState.message
+            state.rootAvailable ->
+                "`su` binary detected on device — grant Direct Root or start Shizuku to unlock deep telemetry."
+            else ->
+                "Start Shizuku via Wireless Debugging/ADB or use a rooted device (Magisk/KernelSU/APatch)."
+        }
     }
 
     TelemetryCard(
-        modifier = modifier.testTag("shizuku_status_banner"),
+        modifier = modifier.testTag("privilege_status_banner"),
         accentBorder = accent.copy(alpha = 0.55f)
     ) {
         Row(
@@ -270,73 +297,107 @@ fun ShizukuStatusBanner(
             }
         }
 
-        if (state !is ShizukuState.Connected && state !is ShizukuState.Binding) {
-            Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            com.example.data.local.PrivilegeBackendMode.entries.forEach { mode ->
+                val active = selectedMode == mode
+                androidx.compose.material3.FilterChip(
+                    selected = active,
+                    onClick = { onSelectMode(mode) },
+                    label = {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("privilege_mode_${mode.name.lowercase()}")
+                )
+            }
+        }
+
+        if (state is com.example.domain.model.PrivilegeState.Disconnected) {
+            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                when (state) {
-                    is ShizukuState.PermissionRequired -> {
-                        Button(
-                            onClick = onGrantClick,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("grant_shizuku_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = accents.amber, contentColor = Color.Black)
-                        ) {
-                            Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_grant_shizuku))
-                        }
+                val showRootBtn = state.rootAvailable && selectedMode != com.example.data.local.PrivilegeBackendMode.SHIZUKU
+                if (showRootBtn) {
+                    Button(
+                        onClick = onGrantRootClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("grant_root_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accents.violet,
+                            contentColor = Color.Black
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Grant Root")
                     }
-                    is ShizukuState.NotRunning -> {
-                        Button(
-                            onClick = onOpenShizukuClick,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("open_shizuku_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_open_shizuku))
+                }
+
+                if (selectedMode != com.example.data.local.PrivilegeBackendMode.ROOT) {
+                    when (state.shizukuState) {
+                        is ShizukuState.PermissionRequired -> {
+                            Button(
+                                onClick = onGrantShizukuClick,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("grant_shizuku_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accents.amber,
+                                    contentColor = Color.Black
+                                )
+                            ) {
+                                Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_grant_shizuku))
+                            }
                         }
-                        OutlinedButton(
-                            onClick = onRetryClick,
-                            modifier = Modifier.testTag("retry_shizuku_button")
-                        ) {
-                            Text("Check")
+                        is ShizukuState.NotRunning -> {
+                            Button(
+                                onClick = onOpenShizukuClick,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("open_shizuku_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_open_shizuku))
+                            }
                         }
+                        is ShizukuState.NotInstalled -> {
+                            if (!showRootBtn) {
+                                Button(
+                                    onClick = onInstallShizukuClick,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("install_shizuku_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.action_get_shizuku))
+                                }
+                            }
+                        }
+                        else -> Unit
                     }
-                    is ShizukuState.NotInstalled -> {
-                        Button(
-                            onClick = onInstallShizukuClick,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("install_shizuku_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_get_shizuku))
-                        }
-                        OutlinedButton(
-                            onClick = onRetryClick,
-                            modifier = Modifier.testTag("retry_shizuku_button")
-                        ) {
-                            Text("Recheck")
-                        }
-                    }
-                    is ShizukuState.Error -> {
-                        Button(
-                            onClick = onRetryClick,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("retry_shizuku_button")
-                        ) {
-                            Text("Reconnect Shizuku")
-                        }
-                    }
-                    else -> Unit
+                }
+
+                OutlinedButton(
+                    onClick = onRetryClick,
+                    modifier = Modifier.testTag("retry_privilege_button")
+                ) {
+                    Text("Check")
                 }
             }
         }
@@ -344,25 +405,29 @@ fun ShizukuStatusBanner(
 }
 
 /**
- * Illustrated Shizuku activation card displayed on privileged Battery/RAM tabs
- * when Shizuku is not yet connected (no fake/mock data ever shown).
+ * Illustrated activation card displayed on privileged Battery/RAM/Apps/Logcat tabs
+ * when neither Root nor Shizuku is connected (no fake/mock data ever shown).
  */
 @Composable
-fun ShizukuLockedHeroCard(
+fun PrivilegeLockedHeroCard(
     title: String,
     description: String,
     unlockedCapabilities: List<String>,
-    shizukuState: ShizukuState,
-    onGrantClick: () -> Unit,
+    privilegeState: com.example.domain.model.PrivilegeState,
+    onGrantRootClick: () -> Unit,
+    onGrantShizukuClick: () -> Unit,
     onOpenShizukuClick: () -> Unit,
     onInstallShizukuClick: () -> Unit,
     onRetryClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accents = LocalTelemetryAccents.current
+    val disconnected = privilegeState as? com.example.domain.model.PrivilegeState.Disconnected
+    val shizukuState = disconnected?.shizukuState ?: ShizukuState.NotRunning
+    val rootAvailable = disconnected?.rootAvailable ?: false
 
     TelemetryCard(
-        modifier = modifier.testTag("shizuku_locked_hero"),
+        modifier = modifier.testTag("privilege_locked_hero"),
         accentBorder = accents.cyan.copy(alpha = 0.45f)
     ) {
         Box(
@@ -437,11 +502,23 @@ fun ShizukuLockedHeroCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (rootAvailable) {
+                Button(
+                    onClick = onGrantRootClick,
+                    modifier = Modifier.weight(1f).testTag("hero_grant_root_button"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accents.violet,
+                        contentColor = Color.Black
+                    )
+                ) {
+                    Text("Grant Root")
+                }
+            }
             when (shizukuState) {
                 is ShizukuState.PermissionRequired -> {
                     Button(
-                        onClick = onGrantClick,
-                        modifier = Modifier.weight(1f)
+                        onClick = onGrantShizukuClick,
+                        modifier = Modifier.weight(1f).testTag("hero_grant_shizuku_button")
                     ) {
                         Text(stringResource(R.string.action_grant_shizuku))
                     }
@@ -449,7 +526,7 @@ fun ShizukuLockedHeroCard(
                 is ShizukuState.NotInstalled -> {
                     Button(
                         onClick = onInstallShizukuClick,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("hero_install_shizuku_button")
                     ) {
                         Text(stringResource(R.string.action_get_shizuku))
                     }
@@ -457,14 +534,14 @@ fun ShizukuLockedHeroCard(
                 else -> {
                     Button(
                         onClick = onOpenShizukuClick,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("hero_open_shizuku_button")
                     ) {
                         Text(stringResource(R.string.action_open_shizuku))
                     }
                 }
             }
             OutlinedButton(onClick = onRetryClick) {
-                Text("Recheck")
+                Text("Check")
             }
         }
     }

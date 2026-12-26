@@ -25,9 +25,12 @@ import androidx.compose.material.icons.automirrored.rounded.Launch
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -38,18 +41,22 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,9 +82,9 @@ import com.example.ui.TelemetryUiState
 import com.example.ui.components.BarSegment
 import com.example.ui.components.MetricPillTile
 import com.example.ui.components.MonogramBadge
+import com.example.ui.components.PrivilegeLockedHeroCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SegmentedDistributionBar
-import com.example.ui.components.ShizukuLockedHeroCard
 import com.example.ui.components.TelemetryCard
 import com.example.ui.components.TelemetrySearchBar
 import com.example.ui.theme.LocalTelemetryAccents
@@ -94,16 +101,21 @@ private sealed interface PendingAppAction {
 fun AppsScreen(
     uiState: TelemetryUiState,
     onRefresh: () -> Unit,
+    onGrantRoot: () -> Unit,
     onGrantShizuku: () -> Unit,
     onOpenShizuku: () -> Unit,
     onInstallShizuku: () -> Unit,
-    onRetryShizuku: () -> Unit,
+    onRetryPrivilege: () -> Unit,
     onKillApp: (String) -> Unit,
     onClearCache: (String) -> Unit,
     onClearData: (String) -> Unit,
     onToggleEnabled: (String, Boolean) -> Unit,
+    onBatchKill: (Set<String>) -> Unit,
+    onBatchClearCache: (Set<String>) -> Unit,
     onTrimAllCaches: () -> Unit,
     onInspectRam: (String) -> Unit,
+    onOpenPowerControls: (String) -> Unit,
+    onOpenLogcat: (String) -> Unit,
     onLaunchApp: (String) -> Unit,
     onOpenAppSettings: (String) -> Unit,
     onCopyPackageName: (String) -> Unit,
@@ -119,8 +131,10 @@ fun AppsScreen(
     var expandedPkg by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingAction by remember { mutableStateOf<PendingAppAction?>(null) }
     var showTrimConfirm by remember { mutableStateOf(false) }
+    var isBatchMode by rememberSaveable { mutableStateOf(false) }
+    var selectedPackages by remember { mutableStateOf(setOf<String>()) }
 
-    if (!uiState.shizukuState.isReady && report == null) {
+    if (!uiState.privilegeState.isReady && report == null) {
         LazyColumn(
             modifier = modifier
                 .fillMaxSize()
@@ -129,20 +143,21 @@ fun AppsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                ShizukuLockedHeroCard(
-                    title = "Shizuku App Storage & Package Manager",
-                    description = "Connect and authorize Shizuku to enumerate every installed user and system package with exact App, Data, and Cache sizes and one-tap developer controls.",
+                PrivilegeLockedHeroCard(
+                    title = "App Storage & Package Manager",
+                    description = "Connect Direct Root or Shizuku to enumerate every installed user and system package with exact App, Data, and Cache sizes and batch developer controls.",
                     unlockedCapabilities = listOf(
                         "Full package list with true package IDs (e.g. org.videolan.vlc), UID & version",
-                        "Live App Size, Data Size, Cache Size & Total Size via IStorageStatsManager",
-                        "Sort by Total, App, Data, or Cache size (ascending or descending)",
-                        "One-tap Kill (force-stop), Clear Cache, Clear Data, Disable/Enable & Trim All Caches"
+                        "Live App Size, Data Size, Cache Size & Total Size sortable up or down",
+                        "One-tap & Batch Kill, Clear Cache, Clear Data, Disable/Enable & Power Controls",
+                        "Per-app Live Logcat & Deep RAM inspection directly from each package card"
                     ),
-                    shizukuState = uiState.shizukuState,
-                    onGrantClick = onGrantShizuku,
+                    privilegeState = uiState.privilegeState,
+                    onGrantRootClick = onGrantRoot,
+                    onGrantShizukuClick = onGrantShizuku,
                     onOpenShizukuClick = onOpenShizuku,
                     onInstallShizukuClick = onInstallShizuku,
-                    onRetryClick = onRetryShizuku
+                    onRetryClick = onRetryPrivilege
                 )
             }
         }
@@ -255,34 +270,54 @@ fun AppsScreen(
         }
     }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("apps_screen"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (uiState.isRefreshingApps && report == null) {
-            item {
-                TelemetryCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                        Spacer(Modifier.width(12.dp))
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("apps_screen"),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 16.dp,
+                bottom = if (isBatchMode && selectedPackages.isNotEmpty()) 112.dp else 16.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (uiState.batchProgressLabel != null) {
+                item(key = "batch_progress") {
+                    TelemetryCard(accentBorder = accents.cyan.copy(alpha = 0.6f)) {
                         Text(
-                            text = "Querying live StorageStats for all packages via Shizuku…",
-                            style = MaterialTheme.typography.bodyMedium
+                            text = uiState.batchProgressLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = accents.cyan
                         )
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
-            return@LazyColumn
-        }
+
+            if (uiState.isRefreshingApps && report == null) {
+                item {
+                    TelemetryCard {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "Querying live StorageStats for all packages…",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+                return@LazyColumn
+            }
 
         if (uiState.appsError != null) {
             item {
@@ -376,15 +411,38 @@ fun AppsScreen(
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = { showTrimConfirm = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("trim_all_caches_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Trim All Reclaimable App Caches")
+                        OutlinedButton(
+                            onClick = { showTrimConfirm = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("trim_all_caches_button")
+                        ) {
+                            Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Trim Caches", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                isBatchMode = !isBatchMode
+                                if (!isBatchMode) selectedPackages = emptySet()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("batch_select_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isBatchMode) Icons.Rounded.Close else Icons.Rounded.Checklist,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (isBatchMode) accents.amber else accents.cyan
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isBatchMode) "Exit Batch" else "Batch Select", maxLines = 1)
+                        }
                     }
                 }
             }
@@ -450,15 +508,29 @@ fun AppsScreen(
                 item { EmptyListNotice(stringResource(R.string.msg_no_matching_apps)) }
             } else {
                 items(filteredApps, key = { "installed_app_${it.packageName}" }) { app ->
-                    val isExpanded = expandedPkg == app.packageName
+                    val isExpanded = !isBatchMode && expandedPkg == app.packageName
                     val isBusy = uiState.busyActionPackage == app.packageName
+                    val isSelected = app.packageName in selectedPackages
                     InstalledAppStorageCard(
                         app = app,
                         highlightSort = selectedSort,
                         isExpanded = isExpanded,
                         isBusy = isBusy,
+                        isBatchMode = isBatchMode,
+                        isBatchSelected = isSelected,
+                        onToggleBatchSelect = {
+                            selectedPackages = if (isSelected) {
+                                selectedPackages - app.packageName
+                            } else {
+                                selectedPackages + app.packageName
+                            }
+                        },
                         onToggleExpand = {
-                            expandedPkg = if (isExpanded) null else app.packageName
+                            if (isBatchMode) {
+                                selectedPackages = if (isSelected) selectedPackages - app.packageName else selectedPackages + app.packageName
+                            } else {
+                                expandedPkg = if (isExpanded) null else app.packageName
+                            }
                         },
                         onKill = { onKillApp(app.packageName) },
                         onClearCache = { onClearCache(app.packageName) },
@@ -471,6 +543,8 @@ fun AppsScreen(
                             }
                         },
                         onInspectRam = { onInspectRam(app.packageName) },
+                        onOpenPowerControls = { onOpenPowerControls(app.packageName) },
+                        onOpenLogcat = { onOpenLogcat(app.packageName) },
                         onLaunch = { onLaunchApp(app.packageName) },
                         onOpenSettings = { onOpenAppSettings(app.packageName) },
                         onCopyPackage = { onCopyPackageName(app.packageName) }
@@ -478,6 +552,82 @@ fun AppsScreen(
                 }
             }
         }
+    }
+
+    // Floating Batch Cleanup Action Bar
+    if (isBatchMode && selectedPackages.isNotEmpty() && report != null) {
+        val selectedCacheBytes = remember(selectedPackages, report) {
+            report.apps.filter { it.packageName in selectedPackages }.sumOf { it.cacheSizeBytes }
+        }
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(12.dp)
+                .testTag("apps_batch_action_bar"),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${selectedPackages.size} selected · Cache ${TelemetryFormatters.formatMemoryBytes(selectedCacheBytes)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = { selectedPackages = emptySet() }) {
+                        Text("Clear")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val targets = selectedPackages
+                            selectedPackages = emptySet()
+                            isBatchMode = false
+                            onBatchKill(targets)
+                        },
+                        enabled = uiState.batchProgressLabel == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = accents.coral),
+                        modifier = Modifier.weight(1f).testTag("batch_kill_button")
+                    ) {
+                        Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Kill Selected", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            val targets = selectedPackages
+                            selectedPackages = emptySet()
+                            isBatchMode = false
+                            onBatchClearCache(targets)
+                        },
+                        enabled = uiState.batchProgressLabel == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = accents.amber, contentColor = Color.Black),
+                        modifier = Modifier.weight(1f).testTag("batch_clear_cache_button")
+                    ) {
+                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Clear Cache", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -488,12 +638,17 @@ private fun InstalledAppStorageCard(
     highlightSort: AppStorageSort,
     isExpanded: Boolean,
     isBusy: Boolean,
+    isBatchMode: Boolean,
+    isBatchSelected: Boolean,
+    onToggleBatchSelect: () -> Unit,
     onToggleExpand: () -> Unit,
     onKill: () -> Unit,
     onClearCache: () -> Unit,
     onRequestClearData: () -> Unit,
     onRequestToggleEnabled: () -> Unit,
     onInspectRam: () -> Unit,
+    onOpenPowerControls: () -> Unit,
+    onOpenLogcat: () -> Unit,
     onLaunch: () -> Unit,
     onOpenSettings: () -> Unit,
     onCopyPackage: () -> Unit
@@ -534,8 +689,16 @@ private fun InstalledAppStorageCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            MonogramBadge(label = app.appLabel, accentColor = badgeColor)
-            Spacer(Modifier.width(12.dp))
+            if (isBatchMode) {
+                Checkbox(
+                    checked = isBatchSelected,
+                    onCheckedChange = { onToggleBatchSelect() },
+                    modifier = Modifier.testTag("batch_check_${app.packageName}")
+                )
+            } else {
+                MonogramBadge(label = app.appLabel, accentColor = badgeColor)
+            }
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -724,6 +887,22 @@ private fun InstalledAppStorageCard(
                                 tint = if (app.isDisabled) accents.emerald else accents.violet
                             )
                         }
+                    )
+                    AssistChip(
+                        onClick = onOpenPowerControls,
+                        label = { Text("Power Controls") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.BatterySaver, contentDescription = null, modifier = Modifier.size(16.dp), tint = accents.emerald)
+                        },
+                        modifier = Modifier.testTag("action_power_controls_${app.packageName}")
+                    )
+                    AssistChip(
+                        onClick = onOpenLogcat,
+                        label = { Text("Logcat") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp), tint = accents.cyan)
+                        },
+                        modifier = Modifier.testTag("action_logcat_${app.packageName}")
                     )
                     AssistChip(
                         onClick = onInspectRam,

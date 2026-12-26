@@ -68,12 +68,17 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.domain.model.ActivePrivilegeEngine
+import com.example.domain.model.PrivilegeState
 import com.example.shizuku.ShizukuManager
 import com.example.ui.TelemetryViewModel
 import com.example.ui.screens.AppBatteryDetailScreen
 import com.example.ui.screens.AppMemoryDetailScreen
+import com.example.ui.screens.AppPowerControlSheet
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.BatteryScreen
+import com.example.ui.screens.CpuThermalScreen
+import com.example.ui.screens.LogcatScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.ToolsScreen
@@ -101,6 +106,12 @@ data class AppBatteryDetailRoute(val uid: Int)
 
 @Serializable
 data class AppMemoryDetailRoute(val packageName: String)
+
+@Serializable
+data object CpuThermalRoute
+
+@Serializable
+data class LogcatRoute(val packageName: String? = null)
 
 private data class TopLevelDestination(
     val route: Any,
@@ -142,7 +153,7 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
     val accents = LocalTelemetryAccents.current
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.recheckShizuku()
+        viewModel.recheckPrivilege()
     }
 
     LaunchedEffect(uiState.statusSnackbar) {
@@ -225,14 +236,46 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
         clipboard.setPrimaryClip(ClipData.newPlainText("Package Name", pkg))
         viewModel.showMessage("Copied $pkg")
     }
-    val shareDiagnostics: () -> Unit = {
-        val text = viewModel.buildExportDiagnosticsText()
+    val shareText: (String, String) -> Unit = { subject, body ->
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "SageDevTools Telemetry Report")
-            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
         }
-        context.startActivity(Intent.createChooser(intent, "Export Telemetry Report"))
+        context.startActivity(Intent.createChooser(intent, subject))
+    }
+    val shareDiagnostics: () -> Unit = {
+        shareText("SageDevTools Telemetry Report", viewModel.buildExportDiagnosticsText())
+    }
+
+    // Global Per-App Background & Wakelock Restrictions Modal Sheet
+    if (uiState.isLoadingPowerPolicy || uiState.powerControlPolicy != null || uiState.powerPolicyError != null) {
+        AppPowerControlSheet(
+            policy = uiState.powerControlPolicy,
+            isLoading = uiState.isLoadingPowerPolicy,
+            isMutating = uiState.isMutatingPowerPolicy,
+            error = uiState.powerPolicyError,
+            onDismiss = viewModel::dismissPowerPolicySheet,
+            onSelectBucket = viewModel::updateStandbyBucket,
+            onToggleRunInBackground = viewModel::toggleRunInBackground,
+            onToggleWakeLock = viewModel::toggleWakeLockOp,
+            onToggleDozeWhitelist = viewModel::toggleDozeWhitelist
+        )
+    }
+
+    val privSubtitle = when (val p = uiState.privilegeState) {
+        is PrivilegeState.Connected -> {
+            if (p.engine == ActivePrivilegeEngine.DIRECT_ROOT) "DIRECT ROOT · UID 0"
+            else "SHIZUKU · ${p.engineLabel.removePrefix("SHIZUKU · ")}"
+        }
+        is PrivilegeState.Connecting -> "CONNECTING ENGINE…"
+        else -> "LIVE HARDWARE TELEMETRY"
+    }
+    val privColor = when (val p = uiState.privilegeState) {
+        is PrivilegeState.Connected -> {
+            if (p.engine == ActivePrivilegeEngine.DIRECT_ROOT) accents.violet else accents.emerald
+        }
+        else -> accents.cyan
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -250,13 +293,9 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
                                     style = MaterialTheme.typography.titleLarge
                                 )
                                 Text(
-                                    text = if (uiState.shizukuState.isReady) {
-                                        "SHIZUKU PRIVILEGED ENGINE"
-                                    } else {
-                                        "LIVE HARDWARE TELEMETRY"
-                                    },
+                                    text = privSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (uiState.shizukuState.isReady) accents.emerald else accents.cyan
+                                    color = privColor
                                 )
                             }
                         },
@@ -348,12 +387,16 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
                                 uiState = uiState,
                                 snapshots = snapshots,
                                 preferences = preferences,
+                                onSelectPrivilegeMode = viewModel::setPrivilegeMode,
+                                onGrantRoot = viewModel::requestRootAccess,
                                 onGrantShizuku = viewModel::requestShizukuPermission,
                                 onOpenShizuku = openShizuku,
                                 onInstallShizuku = installShizuku,
-                                onRetryShizuku = viewModel::recheckShizuku,
+                                onRetryPrivilege = viewModel::recheckPrivilege,
                                 onNavigateToBattery = { navigateTopLevel(BatteryRoute) },
-                                onNavigateToMemory = { navigateTopLevel(MemoryRoute) }
+                                onNavigateToMemory = { navigateTopLevel(MemoryRoute) },
+                                onNavigateToCpuThermal = { navController.navigate(CpuThermalRoute) },
+                                onNavigateToLogcat = { navController.navigate(LogcatRoute(null)) }
                             )
                         }
 
@@ -362,10 +405,11 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
                                 uiState = uiState,
                                 preferences = preferences,
                                 onRefresh = viewModel::refreshBatteryReport,
+                                onGrantRoot = viewModel::requestRootAccess,
                                 onGrantShizuku = viewModel::requestShizukuPermission,
                                 onOpenShizuku = openShizuku,
                                 onInstallShizuku = installShizuku,
-                                onRetryShizuku = viewModel::recheckShizuku,
+                                onRetryPrivilege = viewModel::recheckPrivilege,
                                 onAppClick = { uid ->
                                     navController.navigate(AppBatteryDetailRoute(uid))
                                 }
@@ -377,10 +421,11 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
                                 uiState = uiState,
                                 preferences = preferences,
                                 onRefresh = viewModel::refreshMemoryReport,
+                                onGrantRoot = viewModel::requestRootAccess,
                                 onGrantShizuku = viewModel::requestShizukuPermission,
                                 onOpenShizuku = openShizuku,
                                 onInstallShizuku = installShizuku,
-                                onRetryShizuku = viewModel::recheckShizuku,
+                                onRetryPrivilege = viewModel::recheckPrivilege,
                                 onAppClick = { pkg ->
                                     navController.navigate(AppMemoryDetailRoute(pkg))
                                 }
@@ -391,17 +436,24 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
                             AppsScreen(
                                 uiState = uiState,
                                 onRefresh = viewModel::refreshInstalledAppsReport,
+                                onGrantRoot = viewModel::requestRootAccess,
                                 onGrantShizuku = viewModel::requestShizukuPermission,
                                 onOpenShizuku = openShizuku,
                                 onInstallShizuku = installShizuku,
-                                onRetryShizuku = viewModel::recheckShizuku,
+                                onRetryPrivilege = viewModel::recheckPrivilege,
                                 onKillApp = viewModel::forceStopPackage,
                                 onClearCache = viewModel::clearPackageCache,
                                 onClearData = viewModel::clearPackageData,
                                 onToggleEnabled = viewModel::setPackageEnabled,
+                                onBatchKill = viewModel::batchKillPackages,
+                                onBatchClearCache = viewModel::batchClearCachePackages,
                                 onTrimAllCaches = viewModel::trimAllAppCaches,
                                 onInspectRam = { pkg ->
                                     navController.navigate(AppMemoryDetailRoute(pkg))
+                                },
+                                onOpenPowerControls = viewModel::loadAppPowerPolicy,
+                                onOpenLogcat = { pkg ->
+                                    navController.navigate(LogcatRoute(pkg))
                                 },
                                 onLaunchApp = launchPackage,
                                 onOpenAppSettings = openAppSettings,
@@ -413,10 +465,17 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
                             ToolsScreen(
                                 uiState = uiState,
                                 preferences = preferences,
+                                onSelectPrivilegeMode = viewModel::setPrivilegeMode,
+                                onGrantRoot = viewModel::requestRootAccess,
                                 onGrantShizuku = viewModel::requestShizukuPermission,
                                 onOpenShizuku = openShizuku,
                                 onInstallShizuku = installShizuku,
-                                onRetryShizuku = viewModel::recheckShizuku,
+                                onRetryPrivilege = viewModel::recheckPrivilege,
+                                onOpenCpuThermal = { navController.navigate(CpuThermalRoute) },
+                                onOpenLogcat = { navController.navigate(LogcatRoute(null)) },
+                                onSetForceDoze = viewModel::setForceDoze,
+                                onSetAnimationScale = viewModel::setAnimationScale,
+                                onDropKernelCaches = viewModel::dropKernelPageCaches,
                                 onResetBatteryStats = viewModel::resetBatteryStats,
                                 onExportReport = shareDiagnostics,
                                 onClearHistory = viewModel::clearLocalHistory,
@@ -434,6 +493,7 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
                                 uiState = uiState,
                                 onBack = { navController.popBackStack() },
                                 onOpenAppSettings = openAppSettings,
+                                onOpenPowerControls = viewModel::loadAppPowerPolicy,
                                 onForceStop = viewModel::forceStopPackage
                             )
                         }
@@ -447,6 +507,55 @@ fun SageDevToolsApp(viewModel: TelemetryViewModel) {
                                 onBack = { navController.popBackStack() },
                                 onOpenAppSettings = openAppSettings,
                                 onForceStop = viewModel::forceStopPackage
+                            )
+                        }
+
+                        composable<CpuThermalRoute> {
+                            CpuThermalScreen(
+                                snapshot = uiState.cpuThermalSnapshot,
+                                privilegeState = uiState.privilegeState,
+                                useFahrenheit = preferences.useFahrenheit,
+                                onStartPolling = viewModel::startCpuThermalPolling,
+                                onStopPolling = viewModel::stopCpuThermalPolling,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<LogcatRoute> { entry ->
+                            val route = entry.toRoute<LogcatRoute>()
+                            LogcatScreen(
+                                initialPackageFilter = route.packageName,
+                                privilegeState = uiState.privilegeState,
+                                logcatEntries = uiState.logcatEntries,
+                                isStreaming = uiState.isLogcatStreaming,
+                                isPaused = uiState.isLogcatPaused,
+                                activePackageFilter = uiState.logcatPackageFilter,
+                                resolvedPid = uiState.logcatResolvedPid,
+                                recentCrashes = uiState.recentCrashes,
+                                isLoadingCrashes = uiState.isLoadingCrashes,
+                                crashesError = uiState.crashesError,
+                                kernelDmesgLines = uiState.kernelDmesgLines,
+                                isLoadingDmesg = uiState.isLoadingDmesg,
+                                dmesgError = uiState.dmesgError,
+                                onStartLogcat = viewModel::startLogcatStream,
+                                onStopLogcat = viewModel::stopLogcatStream,
+                                onTogglePause = viewModel::toggleLogcatPause,
+                                onClearLogcat = viewModel::clearLogcatBuffer,
+                                onRefreshCrashes = viewModel::refreshCrashes,
+                                onRefreshDmesg = viewModel::refreshKernelDmesg,
+                                onShareLogs = { payload ->
+                                    if (payload.isBlank()) {
+                                        viewModel.showMessage("No log lines to share.")
+                                    } else {
+                                        shareText("SageDevTools Logcat Export", payload)
+                                    }
+                                },
+                                onGrantRootClick = viewModel::requestRootAccess,
+                                onGrantShizukuClick = viewModel::requestShizukuPermission,
+                                onOpenShizukuClick = openShizuku,
+                                onInstallShizukuClick = installShizuku,
+                                onRetryPrivilegeClick = viewModel::recheckPrivilege,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                     }

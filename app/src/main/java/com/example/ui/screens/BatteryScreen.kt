@@ -64,9 +64,9 @@ import com.example.ui.components.BarSegment
 import com.example.ui.components.BatteryHistoryCurveChart
 import com.example.ui.components.MetricPillTile
 import com.example.ui.components.MonogramBadge
+import com.example.ui.components.PrivilegeLockedHeroCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SegmentedDistributionBar
-import com.example.ui.components.ShizukuLockedHeroCard
 import com.example.ui.components.TelemetryCard
 import com.example.ui.components.TelemetrySearchBar
 import com.example.ui.theme.LocalTelemetryAccents
@@ -78,10 +78,11 @@ fun BatteryScreen(
     uiState: TelemetryUiState,
     preferences: UserPreferences,
     onRefresh: () -> Unit,
+    onGrantRoot: () -> Unit,
     onGrantShizuku: () -> Unit,
     onOpenShizuku: () -> Unit,
     onInstallShizuku: () -> Unit,
-    onRetryShizuku: () -> Unit,
+    onRetryPrivilege: () -> Unit,
     onAppClick: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -92,7 +93,7 @@ fun BatteryScreen(
 
     val report = uiState.batteryReport
 
-    if (!uiState.shizukuState.isReady && report == null) {
+    if (!uiState.privilegeState.isReady && report == null) {
         LazyColumn(
             modifier = modifier
                 .fillMaxSize()
@@ -138,8 +139,8 @@ fun BatteryScreen(
                 }
             }
             item {
-                ShizukuLockedHeroCard(
-                    title = "Shizuku Deep Battery & Wakelock Engine",
+                PrivilegeLockedHeroCard(
+                    title = "Deep Battery & Wakelock Engine",
                     description = stringResource(R.string.msg_shizuku_required_battery),
                     unlockedCapabilities = listOf(
                         "Per-app mAh drain, foreground screen time & CPU user/system breakdown",
@@ -147,11 +148,12 @@ fun BatteryScreen(
                         "Interactive Battery Discharge, Screen-On, Wakelock & Doze timeline curve",
                         "Deep Sleep vs Awake (Screen Off) ratio, Light/Deep Doze & Wakeup Alarms"
                     ),
-                    shizukuState = uiState.shizukuState,
-                    onGrantClick = onGrantShizuku,
+                    privilegeState = uiState.privilegeState,
+                    onGrantRootClick = onGrantRoot,
+                    onGrantShizukuClick = onGrantShizuku,
                     onOpenShizukuClick = onOpenShizuku,
                     onInstallShizukuClick = onInstallShizuku,
-                    onRetryClick = onRetryShizuku
+                    onRetryClick = onRetryPrivilege
                 )
             }
         }
@@ -218,7 +220,7 @@ fun BatteryScreen(
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = "Streaming dumpsys batterystats via Shizuku…",
+                            text = "Streaming dumpsys batterystats…",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }

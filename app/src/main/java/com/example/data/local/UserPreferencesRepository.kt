@@ -17,11 +17,18 @@ enum class ThemeMode(val label: String) {
     SYSTEM("System")
 }
 
+enum class PrivilegeBackendMode(val label: String) {
+    AUTO("Auto"),
+    SHIZUKU("Shizuku"),
+    ROOT("Root (su)")
+}
+
 data class UserPreferences(
     val pollIntervalSeconds: Int = 5,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val showSystemProcesses: Boolean = true,
-    val useFahrenheit: Boolean = false
+    val useFahrenheit: Boolean = false,
+    val privilegeMode: PrivilegeBackendMode = PrivilegeBackendMode.AUTO
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -31,17 +38,22 @@ class UserPreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val SHOW_SYSTEM = booleanPreferencesKey("show_system_processes")
         val USE_FAHRENHEIT = booleanPreferencesKey("use_fahrenheit")
+        val PRIVILEGE_MODE = stringPreferencesKey("privilege_mode")
     }
 
     val preferences: Flow<UserPreferences> = context.telemetryPrefsDataStore.data.map { prefs ->
         val theme = prefs[Keys.THEME_MODE]?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }
         } ?: ThemeMode.DARK
+        val privMode = prefs[Keys.PRIVILEGE_MODE]?.let { name ->
+            PrivilegeBackendMode.entries.firstOrNull { it.name == name }
+        } ?: PrivilegeBackendMode.AUTO
         UserPreferences(
             pollIntervalSeconds = prefs[Keys.POLL_INTERVAL_SEC] ?: 5,
             themeMode = theme,
             showSystemProcesses = prefs[Keys.SHOW_SYSTEM] ?: true,
-            useFahrenheit = prefs[Keys.USE_FAHRENHEIT] ?: false
+            useFahrenheit = prefs[Keys.USE_FAHRENHEIT] ?: false,
+            privilegeMode = privMode
         )
     }
 
@@ -59,5 +71,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setUseFahrenheit(useFahrenheit: Boolean) {
         context.telemetryPrefsDataStore.edit { it[Keys.USE_FAHRENHEIT] = useFahrenheit }
+    }
+
+    suspend fun setPrivilegeMode(mode: PrivilegeBackendMode) {
+        context.telemetryPrefsDataStore.edit { it[Keys.PRIVILEGE_MODE] = mode.name }
     }
 }

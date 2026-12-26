@@ -1,5 +1,7 @@
 package com.example.domain.model
 
+import com.example.data.local.PrivilegeBackendMode
+
 sealed interface ShizukuState {
     data object NotInstalled : ShizukuState
     data object NotRunning : ShizukuState
@@ -13,6 +15,35 @@ sealed interface ShizukuState {
     data class Error(val message: String) : ShizukuState
 
     val isReady: Boolean get() = this is Connected
+}
+
+enum class ActivePrivilegeEngine {
+    NONE,
+    SHIZUKU,
+    DIRECT_ROOT
+}
+
+sealed interface PrivilegeState {
+    val engine: ActivePrivilegeEngine get() = ActivePrivilegeEngine.NONE
+
+    data class Connected(
+        override val engine: ActivePrivilegeEngine,
+        val uid: Int,
+        val engineLabel: String,
+        val detailLabel: String
+    ) : PrivilegeState
+
+    data class Connecting(val message: String) : PrivilegeState
+
+    data class Disconnected(
+        val shizukuState: ShizukuState,
+        val rootAvailable: Boolean,
+        val rootDenied: Boolean,
+        val mode: PrivilegeBackendMode
+    ) : PrivilegeState
+
+    val isReady: Boolean get() = this is Connected
+    val isRoot: Boolean get() = this is Connected && uid == 0
 }
 
 data class ProcMemInfo(
@@ -324,3 +355,109 @@ data class FullInstalledAppsReport(
 ) {
     val grandTotalBytes: Long get() = totalAppBytes + totalDataBytes + totalCacheBytes
 }
+
+// ── CPU Frequencies, Load & Thermal Models ──────────────────────────────────────
+
+data class CpuCoreInfo(
+    val coreIndex: Int,
+    val currentFreqKhz: Long,
+    val minFreqKhz: Long,
+    val maxFreqKhz: Long,
+    val loadPct: Float,
+    val isOnline: Boolean = true
+) {
+    val freqFraction: Float
+        get() = if (maxFreqKhz > 0L) (currentFreqKhz.toFloat() / maxFreqKhz.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+data class ThermalZoneInfo(
+    val name: String,
+    val typeLabel: String,
+    val temperatureC: Float,
+    val statusCode: Int = 0
+)
+
+data class CpuProcessInfo(
+    val pid: Int,
+    val processName: String,
+    val totalCpuPct: Float,
+    val userCpuPct: Float,
+    val kernelCpuPct: Float
+)
+
+data class CpuThermalSnapshot(
+    val collectedAtMs: Long = System.currentTimeMillis(),
+    val overallLoadPct: Float = 0f,
+    val loadAverage1m: String = "0.00",
+    val cores: List<CpuCoreInfo> = emptyList(),
+    val thermalZones: List<ThermalZoneInfo> = emptyList(),
+    val throttlingStatusCode: Int = 0,
+    val throttlingLabel: String = "Nominal",
+    val topProcesses: List<CpuProcessInfo> = emptyList()
+)
+
+// ── Background & Wakelock Power Policy Models ───────────────────────────────────
+
+enum class StandbyBucket(val cliValue: String, val label: String, val shortLabel: String) {
+    ACTIVE("active", "Active", "Active"),
+    WORKING_SET("working_set", "Working Set", "Working"),
+    FREQUENT("frequent", "Frequent", "Frequent"),
+    RARE("rare", "Rare", "Rare"),
+    RESTRICTED("restricted", "Restricted", "Restricted"),
+    UNKNOWN("unknown", "Unknown", "Unknown")
+}
+
+data class AppPowerPolicy(
+    val packageName: String,
+    val appLabel: String,
+    val standbyBucket: StandbyBucket = StandbyBucket.UNKNOWN,
+    val runAnyInBackgroundAllowed: Boolean = true,
+    val wakeLockAllowed: Boolean = true,
+    val isDozeWhitelisted: Boolean = false
+)
+
+// ── Logcat, Crash & Kernel dmesg Models ─────────────────────────────────────────
+
+enum class LogLevel(val code: Char, val label: String, val priority: Int) {
+    VERBOSE('V', "Verbose", 0),
+    DEBUG('D', "Debug", 1),
+    INFO('I', "Info", 2),
+    WARN('W', "Warn", 3),
+    ERROR('E', "Error", 4)
+}
+
+data class LogcatEntry(
+    val id: Long,
+    val timestamp: String,
+    val pid: Int,
+    val tid: Int,
+    val level: LogLevel,
+    val tag: String,
+    val message: String,
+    val rawLine: String
+)
+
+data class CrashDropboxEntry(
+    val timestamp: String,
+    val tag: String,
+    val category: String,
+    val summary: String
+)
+
+// ── Developer & Root Quick Controls ─────────────────────────────────────────────
+
+data class AnimationScales(
+    val windowScale: Float = 1.0f,
+    val transitionScale: Float = 1.0f,
+    val animatorScale: Float = 1.0f
+) {
+    val unifiedPreset: Float?
+        get() = if (windowScale == transitionScale && transitionScale == animatorScale) windowScale else null
+}
+
+data class DevControlsState(
+    val isDeepDozeForced: Boolean = false,
+    val deviceIdleStateLabel: String = "Unknown",
+    val animationScales: AnimationScales = AnimationScales()
+)
+

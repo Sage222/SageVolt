@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LockClock
@@ -69,6 +70,7 @@ fun AppBatteryDetailScreen(
     uiState: TelemetryUiState,
     onBack: () -> Unit,
     onOpenAppSettings: (String) -> Unit,
+    onOpenPowerControls: (String) -> Unit,
     onForceStop: (String) -> Unit
 ) {
     val accents = LocalTelemetryAccents.current
@@ -131,7 +133,7 @@ fun AppBatteryDetailScreen(
             AlertDialog(
                 onDismissRequest = { showStopConfirm = false },
                 title = { Text("Force Stop ${app.appLabel}?") },
-                text = { Text("This executes `am force-stop ${app.packageName}` via Shizuku, terminating all background services and wakelocks for this app.") },
+                text = { Text("This executes `am force-stop ${app.packageName}` via the active privileged engine, terminating all background services and wakelocks for this app.") },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -236,27 +238,41 @@ fun AppBatteryDetailScreen(
             // Actions
             if (app.uid >= 10_000 && !app.packageName.startsWith("uid.")) {
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { onOpenAppSettings(app.packageName) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_open_settings))
-                        }
-                        if (uiState.shizukuState.isReady) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (uiState.privilegeState.isReady) {
                             Button(
-                                onClick = { showStopConfirm = true },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = accents.coral)
+                                onClick = { onOpenPowerControls(app.packageName) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("battery_detail_power_controls_button")
                             ) {
-                                Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.BatterySaver, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Restrict Background & Wakelock Controls")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onOpenAppSettings(app.packageName) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.action_force_stop))
+                                Text(stringResource(R.string.action_open_settings))
+                            }
+                            if (uiState.privilegeState.isReady) {
+                                Button(
+                                    onClick = { showStopConfirm = true },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = accents.coral)
+                                ) {
+                                    Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.action_force_stop))
+                                }
                             }
                         }
                     }
@@ -378,7 +394,7 @@ fun AppMemoryDetailScreen(
             AlertDialog(
                 onDismissRequest = { showStopConfirm = false },
                 title = { Text("Force Stop ${summaryApp?.appLabel ?: packageName}?") },
-                text = { Text("This runs `am force-stop $packageName` via Shizuku and releases its active RAM processes.") },
+                text = { Text("This runs `am force-stop $packageName` via the active privileged engine and releases its active RAM processes.") },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -552,7 +568,7 @@ fun AppMemoryDetailScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.action_open_settings))
                         }
-                        if (uiState.shizukuState.isReady) {
+                        if (uiState.privilegeState.isReady) {
                             Button(
                                 onClick = { showStopConfirm = true },
                                 modifier = Modifier.weight(1f),

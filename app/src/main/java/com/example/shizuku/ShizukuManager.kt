@@ -11,9 +11,14 @@ import android.os.ParcelFileDescriptor
 import com.example.BuildConfig
 import com.example.domain.model.ShizukuState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
@@ -325,4 +330,42 @@ class ShizukuManager(private val context: Context) {
             CommandExecutionResult("", false, e.message ?: "Cache clear IPC failed")
         }
     }
+
+    /**
+     * Streams live `logcat -v threadtime` lines over a ParcelFileDescriptor pipe from Shizuku.
+     * Closing the pipe on flow cancellation terminates the remote `logcat` process cleanly.
+     */
+    fun streamLogcat(pidFilter: Int? = null): Flow<String> = callbackFlow {
+        val proxy = service
+        if (proxy == null || !proxy.asBinder().pingBinder()) {
+            close()
+            return@callbackFlow
+        }
+        val cmd = if (pidFilter != null && pidFilter > 0) {
+            arrayOf("logcat", "-v", "threadtime", "-T", "150", "--pid=$pidFilter")
+        } else {
+            arrayOf("logcat", "-v", "threadtime", "-T", "150")
+        }
+        var pfd: ParcelFileDescriptor? = null
+        try {
+            pfd = proxy.executeCommandStream(cmd)
+            if (pfd != null) {
+                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                    BufferedReader(InputStreamReader(input), 16 * 1024).use { reader ->
+                        while (isActive) {
+                            val line = reader.readLine() ?: break
+                            trySend(line)
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Normal on cancellation / broken pipe
+        } finally {
+            runCatching { pfd?.close() }
+        }
+        awaitClose {
+            runCatching { pfd?.close() }
+        }
+    }.flowOn(Dispatchers.IO)
 }
